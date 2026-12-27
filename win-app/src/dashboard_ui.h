@@ -166,6 +166,7 @@ private:
     // D2D1 + DWrite
     ID2D1Factory* d2dFac_ = nullptr;
     ID2D1HwndRenderTarget* rt_ = nullptr;
+    ID2D1SolidColorBrush* brush_ = nullptr;
     IDWriteFactory* dw_ = nullptr;
     IDWriteTextFormat *fHero_ = nullptr, *fTitle_ = nullptr, *fSection_ = nullptr,
                       *fBody_ = nullptr, *fSmall_ = nullptr, *fMono_ = nullptr, *fBigNum_ = nullptr;
@@ -208,6 +209,7 @@ private:
     }
 
     void ReleaseGraphics() {
+        SR(brush_);
         SR(rt_);
         SR(fHero_); SR(fTitle_); SR(fSection_); SR(fBody_); SR(fSmall_); SR(fMono_); SR(fBigNum_);
         SR(dw_); SR(d2dFac_);
@@ -228,7 +230,8 @@ private:
         );
         if (rt_) {
             rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            rt_->SetDpi(96.0f, 96.0f); // logical pixel coordinates
+            rt_->SetDpi(96.0f, 96.0f);
+            rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
         }
     }
 
@@ -241,30 +244,23 @@ private:
     }
 
     void FillRR(D2D1_RECT_F r, float rad, D2D1_COLOR_F col) {
-        ID2D1SolidColorBrush* br = nullptr;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(col, &br)) && br) {
-            rt_->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), br);
-            br->Release();
-        }
+        if (!brush_) return;
+        brush_->SetColor(col);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), brush_);
     }
 
     void DrawRR(D2D1_RECT_F r, float rad, D2D1_COLOR_F col, float sw = 1.0f) {
-        ID2D1SolidColorBrush* br = nullptr;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(col, &br)) && br) {
-            rt_->DrawRoundedRectangle(D2D1::RoundedRect(r, rad, rad), br, sw);
-            br->Release();
-        }
+        if (!brush_) return;
+        brush_->SetColor(col);
+        rt_->DrawRoundedRectangle(D2D1::RoundedRect(r, rad, rad), brush_, sw);
     }
 
     void DrawTxt(const std::wstring& s, IDWriteTextFormat* fmt, D2D1_RECT_F r, D2D1_COLOR_F col,
                  DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
-        if (!fmt || s.empty()) return;
+        if (!fmt || !brush_ || s.empty()) return;
         fmt->SetTextAlignment(align);
-        ID2D1SolidColorBrush* br = nullptr;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(col, &br)) && br) {
-            rt_->DrawTextW(s.c_str(), (UINT32)s.size(), fmt, r, br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            br->Release();
-        }
+        brush_->SetColor(col);
+        rt_->DrawTextW(s.c_str(), (UINT32)s.size(), fmt, r, brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
         fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     }
 
@@ -423,7 +419,7 @@ private:
 
         rt_->PopAxisAlignedClip();
         HRESULT hr = rt_->EndDraw();
-        if (hr == D2DERR_RECREATE_TARGET) SR(rt_);
+        if (hr == (HRESULT)D2DERR_RECREATE_TARGET) { SR(brush_); SR(rt_); }
     }
 
     float RenderHardwareTab(float x, float y0, float w) {

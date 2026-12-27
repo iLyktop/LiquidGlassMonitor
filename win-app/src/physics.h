@@ -158,4 +158,20 @@ struct JellyPhysics {
         springStep(hideProgress, hideVel, hideTarget, 190.0f, 18.0f);
         hideProgress = std::clamp(hideProgress, 0.0f, 1.0f);
     }
+
+    bool IsAnimating() const {
+        if (isDragging) return true;
+        if (rippleAlpha > 0.004f) return true;
+        if (std::fabs(scaleX - targetScaleX) > 0.0015f || std::fabs(velScaleX) > 0.015f) return true;
+        if (std::fabs(scaleY - targetScaleY) > 0.0015f || std::fabs(velScaleY) > 0.015f) return true;
+        if (std::fabs(skewX - targetSkewX) > 0.05f || std::fabs(velSkewX) > 0.15f) return true;
+        if (std::fabs(skewY - targetSkewY) > 0.05f || std::fabs(velSkewY) > 0.15f) return true;
+        if (std::fabs(offsetX - targetOffX) > 0.15f || std::fabs(velOffX) > 0.5f) return true;
+        if (std::fabs(offsetY - targetOffY) > 0.15f || std::fabs(velOffY) > 0.5f) return true;
+        if (std::fabs(hideProgress - hideTarget) > 0.002f || std::fabs(hideVel) > 0.01f) return true;
+        float hoverT = isHovered ? 1.0f : 0.0f;
+        if (std::fabs(hover - hoverT) > 0.005f) return true;
+        if (press > 0.005f) return true;
+        return false;
+    }
 };

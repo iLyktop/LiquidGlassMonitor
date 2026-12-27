@@ -92,6 +92,20 @@ struct AppState {
     ULONGLONG hoverLeaveTick = 0;
     bool isTucked = false;
 
+    MetricsSnapshot cachedSnap;
+    uint64_t cachedSnapVer = ~0ULL;
+    bool needsImmediateRedraw = true;
+
+    bool RefreshCachedSnapshot() {
+        uint64_t ver = metrics.GetVersion();
+        if (ver != cachedSnapVer) {
+            cachedSnap = metrics.GetSnapshot();
+            cachedSnapVer = ver;
+            return true;
+        }
+        return false;
+    }
+
     void UpdateDpi() {
         HMODULE u32 = GetModuleHandleW(L"user32.dll");
         using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -135,12 +149,13 @@ struct AppState {
 
     void ApplyOverlayVisibility() {
         ShowWindow(hwnd, cfg.showOverlay ? SW_SHOWNOACTIVATE : SW_HIDE);
+        needsImmediateRedraw = true;
     }
 
     void ApplyWindowLayout(bool forceResize = false) {
-        auto snap = metrics.GetSnapshot();
+        RefreshCachedSnapshot();
         int logW = 234, logH = 180;
-        renderer.ComputeGlassLogicalSize(cfg, snap, logW, logH);
+        renderer.ComputeGlassLogicalSize(cfg, cachedSnap, logW, logH);
 
         int newGlassW = (int)std::round(logW * dpi);
         int newGlassH = (int)std::round(logH * dpi);
@@ -176,6 +191,7 @@ struct AppState {
             if (!sizeChanged) swpFlags |= SWP_NOSIZE;
             if (!posChanged) swpFlags |= SWP_NOMOVE;
             SetWindowPos(hwnd, nullptr, curWinX, curWinY, winW, winH, swpFlags);
+            needsImmediateRedraw = true;
         }
         if (sizeChanged) {
             renderer.Resize(winW, winH);
@@ -313,6 +329,7 @@ struct AppState {
                 PostQuitMessage(0);
                 break;
         }
+        if (cmd != 0) needsImmediateRedraw = true;
         dashboard.RefreshIfVisible();
     }
 
@@ -372,6 +389,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.trackingLeave = true;
             }
             g_app.phys.SetHovered(true);
+            g_app.needsImmediateRedraw = true;
 
             if (g_app.isTucked) {
                 g_app.isTucked = false;
@@ -411,6 +429,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.trackingLeave = false;
             g_app.phys.SetHovered(false);
             g_app.hoverLeaveTick = GetTickCount64();
+            g_app.needsImmediateRedraw = true;
             return 0;
 
         case WM_LBUTTONDOWN: {
@@ -437,6 +456,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float normX = (lx - g_app.glassW * 0.5f) / std::max(1.0f, g_app.glassW * 0.5f);
                 g_app.phys.BeginDrag(normX, lx, ly);
             }
+            g_app.needsImmediateRedraw = true;
             return 0;
         }
         case WM_LBUTTONUP: {
@@ -453,6 +473,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.posY = (int)std::round(g_app.anchorY);
                 g_app.cfg.Save();
             }
+            g_app.needsImmediateRedraw = true;
             return 0;
         }
         case WM_LBUTTONDBLCLK: {
@@ -460,6 +481,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.orbMetricIndex = (g_app.cfg.orbMetricIndex + 1) % 4;
                 g_app.phys.TriggerMorphPop();
                 g_app.cfg.Save();
+                g_app.needsImmediateRedraw = true;
             } else {
                 g_app.OpenDashboard(0);
             }
@@ -483,6 +505,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.orbMetricIndex = (g_app.cfg.orbMetricIndex + (delta > 0 ? 1 : 3)) % 4;
                 g_app.phys.TriggerMorphPop();
                 g_app.cfg.Save();
+                g_app.needsImmediateRedraw = true;
             }
             return 0;
         }
@@ -579,6 +602,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
 
     auto startTime = std::chrono::steady_clock::now();
     auto prevFrame = startTime;
+    bool lastBackdropChanged = false;
 
     MSG msg{};
     bool running = true;
@@ -594,36 +618,63 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
         if (!running) break;
 
         if (!g_app.cfg.showOverlay) {
-            Sleep(30);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
+            prevFrame = std::chrono::steady_clock::now();
             continue;
         }
 
-        auto now = std::chrono::steady_clock::now();
-        float dt = std::chrono::duration<float>(now - prevFrame).count();
-        float timeSec = std::chrono::duration<float>(now - startTime).count();
-        prevFrame = now;
+        if (g_app.RefreshCachedSnapshot()) {
+            g_app.needsImmediateRedraw = true;
+        }
 
         if (g_app.cfg.edgeAutoHide && g_app.dockEdge != DockEdge::None &&
             !g_app.dragging && !g_app.resizing && !g_app.phys.isHovered && !g_app.isTucked) {
             if (GetTickCount64() - g_app.hoverLeaveTick > 650) {
                 g_app.isTucked = true;
                 g_app.phys.hideTarget = 1.0f;
+                g_app.needsImmediateRedraw = true;
             }
         }
+
+        auto now = std::chrono::steady_clock::now();
+        double elapsedMs = std::chrono::duration<double, std::milli>(now - prevFrame).count();
+
+        bool isMoving = g_app.dragging || g_app.resizing || (std::fabs(g_app.phys.hideVel) > 0.01f);
+        bool isActive = g_app.dragging || g_app.resizing || g_app.phys.IsAnimating() || g_app.renderer.IsColorAdapting();
+
+        // Adaptive frame pacing:
+        // - 60 FPS (16ms) while dragging, resizing, hovering, or jelly-bouncing
+        // - 30 FPS (33ms) while content behind the glass is actively changing
+        // - 15 FPS (66ms) when idle on static desktop (gentle shimmer, <0.3% CPU/GPU)
+        // -  4 FPS (250ms) when tucked at screen edge
+        double targetMs = isActive ? 16.0 : (g_app.isTucked ? 250.0 : (lastBackdropChanged ? 33.0 : 66.0));
+        // Even on rapid 1000Hz mouse input, cap at 120Hz (8ms) so we never flood DWM
+        double minCapMs = g_app.needsImmediateRedraw ? 8.0 : targetMs;
+
+        if (elapsedMs < minCapMs) {
+            DWORD waitMs = (DWORD)std::clamp(minCapMs - elapsedMs, 1.0, 250.0);
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, waitMs, QS_ALLINPUT);
+            continue;
+        }
+
+        float dt = (float)std::clamp(elapsedMs / 1000.0, 0.001, 0.05);
+        float timeSec = std::chrono::duration<float>(now - startTime).count();
+        prevFrame = now;
+        g_app.needsImmediateRedraw = false;
 
         g_app.phys.Step(dt);
         g_app.ApplyWindowLayout(false);
 
-        auto snap = g_app.metrics.GetSnapshot();
-        g_app.renderer.Render(
-            g_app.cfg, snap, g_app.phys,
+        lastBackdropChanged = g_app.renderer.Render(
+            g_app.cfg, g_app.cachedSnap, g_app.phys,
             g_app.curWinX, g_app.curWinY,
             g_app.glassW, g_app.glassH,
             g_app.dpi,
             g_app.mouseLocalX, g_app.mouseLocalY,
             timeSec,
             g_app.isTucked,
-            g_app.dockEdge
+            g_app.dockEdge,
+            isMoving
         );
     }
 

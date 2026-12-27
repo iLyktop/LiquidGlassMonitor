@@ -1,7 +1,13 @@
 #pragma once
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -12,6 +18,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <algorithm>
 #include <cstdio>
 
@@ -61,6 +68,28 @@ struct MetricEntry {
     const std::vector<float>* history = nullptr;
 };
 
+struct TextCacheKey {
+    IDWriteTextFormat* fmt;
+    int align;
+    int wPx;
+    int hPx;
+    std::wstring text;
+
+    bool operator==(const TextCacheKey& o) const {
+        return fmt == o.fmt && align == o.align && wPx == o.wPx && hPx == o.hPx && text == o.text;
+    }
+};
+
+struct TextCacheKeyHash {
+    size_t operator()(const TextCacheKey& k) const {
+        size_t h = std::hash<void*>()(k.fmt);
+        h ^= (size_t)k.align * 2654435761ULL;
+        h ^= ((size_t)k.wPx << 16) ^ (size_t)k.hPx;
+        h ^= std::hash<std::wstring>()(k.text) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
 class GlassRenderer {
 public:
     static constexpr int PAD_LOGICAL = 38;
@@ -75,8 +104,21 @@ public:
 
         UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
         D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0 };
-        HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
-            levels, 2, D3D11_SDK_VERSION, &dev_, nullptr, &ctx_);
+
+        // Crucial for Optimus / hybrid-GPU laptops (e.g. Intel Iris Xe + NVIDIA RTX):
+        // Pick the adapter that actually owns the attached desktop display (usually the low-power iGPU).
+        // This guarantees DXGI Desktop Duplication works without GDI BitBlt fallback AND avoids waking the dGPU!
+        IDXGIAdapter1* displayAdapter = FindDisplayOwningAdapter();
+        HRESULT hr = E_FAIL;
+        if (displayAdapter) {
+            hr = D3D11CreateDevice(displayAdapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, flags,
+                levels, 2, D3D11_SDK_VERSION, &dev_, nullptr, &ctx_);
+            displayAdapter->Release();
+        }
+        if (FAILED(hr)) {
+            hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags,
+                levels, 2, D3D11_SDK_VERSION, &dev_, nullptr, &ctx_);
+        }
         if (FAILED(hr)) {
             hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags,
                 levels, 2, D3D11_SDK_VERSION, &dev_, nullptr, &ctx_);
@@ -121,9 +163,21 @@ public:
         dxgiDev->Release();
 
         if (d2dCtx_) {
-            // Crucial for transparent DirectComposition swapchains: prevents ClearType dark fringing!
             d2dCtx_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             d2dCtx_->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            // Pre-allocate reusable solid brushes (zero per-frame COM allocations!)
+            D2D1_COLOR_F white = D2D1::ColorF(1, 1, 1, 1);
+            d2dCtx_->CreateSolidColorBrush(white, &brInk1_);
+            d2dCtx_->CreateSolidColorBrush(white, &brInk2_);
+            d2dCtx_->CreateSolidColorBrush(white, &brOutline_);
+            d2dCtx_->CreateSolidColorBrush(white, &brTrack_);
+            d2dCtx_->CreateSolidColorBrush(white, &brDiv_);
+            d2dCtx_->CreateSolidColorBrush(white, &brAccent_);
+            d2dCtx_->CreateSolidColorBrush(white, &brTemp_);
+        }
+        if (d2dFactory_) {
+            D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND);
+            d2dFactory_->CreateStrokeStyle(&sp, nullptr, 0, &roundStroke_);
         }
 
         DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&dwrite_);
@@ -137,8 +191,12 @@ public:
     }
 
     void Shutdown() {
+        ClearTextCache();
         capture_.Shutdown();
         ReleaseTargets();
+        SafeRelease(brInk1_); SafeRelease(brInk2_); SafeRelease(brOutline_);
+        SafeRelease(brTrack_); SafeRelease(brDiv_); SafeRelease(brAccent_); SafeRelease(brTemp_);
+        SafeRelease(roundStroke_);
         SafeRelease(fmtTitle_); SafeRelease(fmtLabel_); SafeRelease(fmtValue_); SafeRelease(fmtBig_); SafeRelease(fmtTiny_);
         SafeRelease(dwrite_);
         SafeRelease(d2dCtx_); SafeRelease(d2dDevice_); SafeRelease(d2dFactory_);
@@ -154,9 +212,11 @@ public:
         if (width == width_ && height == height_) return;
         width_ = width;
         height_ = height;
+        ClearTextCache();
         ReleaseTargets();
         swapChain_->ResizeBuffers(2, (UINT)width_, (UINT)height_, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
         CreateTargets();
+        if (dcompDev_) dcompDev_->Commit();
     }
 
     void ComputeGlassLogicalSize(const AppConfig& cfg, const MetricsSnapshot& snap, int& outW, int& outH) const {
@@ -190,7 +250,10 @@ public:
         }
     }
 
-    void Render(
+    bool IsColorAdapting() const { return colorAdapting_; }
+
+    // Returns true if backdrop texture behind the glass updated this frame
+    bool Render(
         const AppConfig& cfg,
         const MetricsSnapshot& snap,
         const JellyPhysics& phys,
@@ -200,11 +263,13 @@ public:
         float mouseLocalX, float mouseLocalY,
         float timeSec,
         bool isTucked,
-        DockEdge dockEdge
+        DockEdge dockEdge,
+        bool isMoving
     ) {
-        if (!dev_ || !ctx_ || !swapChain_ || !rtv_ || !d2dCtx_) return;
+        if (!dev_ || !ctx_ || !swapChain_ || !rtv_ || !d2dCtx_) return false;
 
-        capture_.CaptureRegion(winScreenX, winScreenY, width_, height_);
+        bool needLum = (cfg.themeMode == ThemeMode::Auto);
+        bool backdropUpdated = capture_.CaptureRegion(winScreenX, winScreenY, width_, height_, isMoving, needLum);
 
         float targetDark = 0.0f;
         if (cfg.themeMode == ThemeMode::DarkBg) {
@@ -215,7 +280,14 @@ public:
             float lum = capture_.GetLuminance();
             targetDark = (lum < 0.48f) ? 1.0f : (lum > 0.56f ? 0.0f : (0.56f - lum) / 0.08f);
         }
-        smoothDark_ += (targetDark - smoothDark_) * 0.12f;
+        float darkDiff = targetDark - smoothDark_;
+        if (std::fabs(darkDiff) > 0.004f) {
+            smoothDark_ += darkDiff * 0.18f;
+            colorAdapting_ = true;
+        } else {
+            smoothDark_ = targetDark;
+            colorAdapting_ = false;
+        }
 
         float radius = 22.0f * cfg.scale * dpi;
         if (cfg.shape == WidgetShape::Capsule) {
@@ -291,7 +363,7 @@ public:
         ID3D11ShaderResourceView* nullSrv = nullptr;
         ctx_->PSSetShaderResources(0, 1, &nullSrv);
 
-        // Pass 2: Direct2D crisp text + optional outline + charts
+        // Pass 2: Direct2D crisp text (cached layouts + cached brushes) & charts
         d2dCtx_->BeginDraw();
 
         float cx = width_ * 0.5f;
@@ -308,7 +380,6 @@ public:
         float gx = (width_ - glassW) * 0.5f;
         float gy = (height_ - glassH) * 0.5f;
 
-        // Resolve ink & outline palette based on TextOutlineMode + smoothDark_
         D2D1_COLOR_F inkPrimary, inkSecondary, outlineColor;
         bool useOutline = true;
 
@@ -330,10 +401,14 @@ public:
         }
 
         activeUseOutline_ = useOutline;
-        activeOutlineColor_ = outlineColor;
-
         D2D1_COLOR_F trackColor = LerpColor(D2D1::ColorF(0.08f, 0.12f, 0.20f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.18f), smoothDark_);
         D2D1_COLOR_F divColor   = LerpColor(D2D1::ColorF(0.10f, 0.14f, 0.22f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.20f), smoothDark_);
+
+        if (brInk1_)    brInk1_->SetColor(inkPrimary);
+        if (brInk2_)    brInk2_->SetColor(inkSecondary);
+        if (brOutline_) brOutline_->SetColor(outlineColor);
+        if (brTrack_)   brTrack_->SetColor(trackColor);
+        if (brDiv_)     brDiv_->SetColor(divColor);
 
         auto entries = BuildEntries(cfg, snap);
 
@@ -342,19 +417,19 @@ public:
         } else {
             switch (cfg.shape) {
                 case WidgetShape::Card:
-                    DrawCardLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, trackColor, divColor, phys.hover);
+                    DrawCardLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkSecondary, phys.hover);
                     break;
                 case WidgetShape::Capsule:
-                    DrawCapsuleLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, divColor);
+                    DrawCapsuleLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries);
                     break;
                 case WidgetShape::Orb:
-                    DrawOrbLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, cfg, snap, inkPrimary, inkSecondary, trackColor);
+                    DrawOrbLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, cfg, snap, trackColor);
                     break;
                 case WidgetShape::Tile:
-                    DrawTileLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, trackColor);
+                    DrawTileLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, trackColor);
                     break;
                 case WidgetShape::Vertical:
-                    DrawVerticalLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, trackColor);
+                    DrawVerticalLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries);
                     break;
             }
         }
@@ -362,8 +437,10 @@ public:
         d2dCtx_->SetTransform(D2D1::Matrix3x2F::Identity());
         d2dCtx_->EndDraw();
 
-        swapChain_->Present(1, 0);
-        dcompDev_->Commit();
+        // DirectComposition swapchains present directly via Present(0, 0);
+        // calling dcompDev_->Commit() every frame is unnecessary once SetContent() is committed!
+        swapChain_->Present(0, 0);
+        return backdropUpdated;
     }
 
 private:
@@ -390,6 +467,16 @@ private:
     ID2D1DeviceContext* d2dCtx_ = nullptr;
     ID2D1Bitmap1* d2dTargetBmp_ = nullptr;
 
+    // Reusable D2D resources (allocated once, zero per-frame COM churn!)
+    ID2D1SolidColorBrush* brInk1_ = nullptr;
+    ID2D1SolidColorBrush* brInk2_ = nullptr;
+    ID2D1SolidColorBrush* brOutline_ = nullptr;
+    ID2D1SolidColorBrush* brTrack_ = nullptr;
+    ID2D1SolidColorBrush* brDiv_ = nullptr;
+    ID2D1SolidColorBrush* brAccent_ = nullptr;
+    ID2D1SolidColorBrush* brTemp_ = nullptr;
+    ID2D1StrokeStyle* roundStroke_ = nullptr;
+
     IDWriteFactory* dwrite_ = nullptr;
     IDWriteTextFormat* fmtTitle_ = nullptr;
     IDWriteTextFormat* fmtLabel_ = nullptr;
@@ -397,13 +484,65 @@ private:
     IDWriteTextFormat* fmtBig_ = nullptr;
     IDWriteTextFormat* fmtTiny_ = nullptr;
 
+    std::unordered_map<TextCacheKey, IDWriteTextLayout*, TextCacheKeyHash> textCache_;
+
     DesktopCapture capture_;
     float smoothDark_ = 0.5f;
+    bool colorAdapting_ = false;
     bool activeUseOutline_ = true;
-    D2D1_COLOR_F activeOutlineColor_ = D2D1::ColorF(0, 0, 0, 0.85f);
 
     template<typename T>
     static void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
+
+    static IDXGIAdapter1* FindDisplayOwningAdapter() {
+        IDXGIFactory1* fac = nullptr;
+        if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&fac)) || !fac) return nullptr;
+
+        IDXGIAdapter1* chosen = nullptr;
+        for (UINT i = 0; ; ++i) {
+            IDXGIAdapter1* ad = nullptr;
+            if (fac->EnumAdapters1(i, &ad) == DXGI_ERROR_NOT_FOUND) break;
+            if (!ad) break;
+
+            DXGI_ADAPTER_DESC1 desc{};
+            ad->GetDesc1(&desc);
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) {
+                ad->Release();
+                continue;
+            }
+
+            // Prefer the hardware adapter that owns an attached desktop output (e.g. Intel iGPU on Optimus)
+            bool hasDesktopOutput = false;
+            bool hasPrimaryOutput = false;
+            for (UINT o = 0; o < 8; ++o) {
+                IDXGIOutput* out = nullptr;
+                if (FAILED(ad->EnumOutputs(o, &out)) || !out) break;
+                DXGI_OUTPUT_DESC od{};
+                out->GetDesc(&od);
+                if (od.AttachedToDesktop) {
+                    hasDesktopOutput = true;
+                    if (od.DesktopCoordinates.left <= 0 && od.DesktopCoordinates.right > 0 &&
+                        od.DesktopCoordinates.top <= 0 && od.DesktopCoordinates.bottom > 0) {
+                        hasPrimaryOutput = true;
+                    }
+                }
+                out->Release();
+            }
+
+            if (hasPrimaryOutput) {
+                if (chosen) chosen->Release();
+                chosen = ad;
+                break;
+            }
+            if (hasDesktopOutput && !chosen) {
+                chosen = ad;
+                continue;
+            }
+            ad->Release();
+        }
+        fac->Release();
+        return chosen;
+    }
 
     static D2D1_COLOR_F LerpColor(D2D1_COLOR_F a, D2D1_COLOR_F b, float t) {
         return D2D1::ColorF(
@@ -414,25 +553,56 @@ private:
         );
     }
 
-    // Crisp 8-tap outlined text helper for "白字包黑边" & "黑字包白边"
-    void DrawTextOutlined(const wchar_t* text, UINT32 len, IDWriteTextFormat* fmt, const D2D1_RECT_F& rect, ID2D1SolidColorBrush* fillBrush) {
-        if (activeUseOutline_) {
-            ID2D1SolidColorBrush* outBr = nullptr;
-            if (SUCCEEDED(d2dCtx_->CreateSolidColorBrush(activeOutlineColor_, &outBr)) && outBr) {
-                static constexpr float kOff[8][2] = {
-                    { -1.10f,  0.00f }, {  1.10f,  0.00f },
-                    {  0.00f, -1.10f }, {  0.00f,  1.10f },
-                    { -0.78f, -0.78f }, {  0.78f, -0.78f },
-                    { -0.78f,  0.78f }, {  0.78f,  0.78f }
-                };
-                for (int i = 0; i < 8; ++i) {
-                    D2D1_RECT_F r = D2D1::RectF(rect.left + kOff[i][0], rect.top + kOff[i][1], rect.right + kOff[i][0], rect.bottom + kOff[i][1]);
-                    d2dCtx_->DrawTextW(text, len, fmt, r, outBr);
-                }
-                outBr->Release();
+    void ClearTextCache() {
+        for (auto& kv : textCache_) {
+            if (kv.second) kv.second->Release();
+        }
+        textCache_.clear();
+    }
+
+    IDWriteTextLayout* GetCachedLayout(const wchar_t* text, UINT32 len, IDWriteTextFormat* fmt,
+                                       DWRITE_TEXT_ALIGNMENT align, float w, float h) {
+        if (!dwrite_ || !fmt || !text || len == 0) return nullptr;
+        int wPx = std::max(1, (int)std::round(w));
+        int hPx = std::max(1, (int)std::round(h));
+        TextCacheKey key{ fmt, (int)align, wPx, hPx, std::wstring(text, len) };
+
+        auto it = textCache_.find(key);
+        if (it != textCache_.end()) return it->second;
+
+        if (textCache_.size() >= 96) ClearTextCache();
+
+        IDWriteTextLayout* layout = nullptr;
+        if (SUCCEEDED(dwrite_->CreateTextLayout(text, len, fmt, (float)wPx, (float)hPx, &layout)) && layout) {
+            layout->SetTextAlignment(align);
+            layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            layout->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+            textCache_.emplace(std::move(key), layout);
+        }
+        return layout;
+    }
+
+    // Ultra-fast outlined text using cached IDWriteTextLayout + cached brush (zero shaping per frame!)
+    void DrawTextOutlined(const wchar_t* text, UINT32 len, IDWriteTextFormat* fmt,
+                          const D2D1_RECT_F& rect, ID2D1SolidColorBrush* fillBrush,
+                          DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
+        if (!fillBrush || !text || len == 0) return;
+        IDWriteTextLayout* layout = GetCachedLayout(text, len, fmt, align, rect.right - rect.left, rect.bottom - rect.top);
+        if (!layout) return;
+
+        if (activeUseOutline_ && brOutline_) {
+            static constexpr float kOff[8][2] = {
+                { -1.10f,  0.00f }, {  1.10f,  0.00f },
+                {  0.00f, -1.10f }, {  0.00f,  1.10f },
+                { -0.78f, -0.78f }, {  0.78f, -0.78f },
+                { -0.78f,  0.78f }, {  0.78f,  0.78f }
+            };
+            for (int i = 0; i < 8; ++i) {
+                d2dCtx_->DrawTextLayout(D2D1::Point2F(rect.left + kOff[i][0], rect.top + kOff[i][1]),
+                    layout, brOutline_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
         }
-        d2dCtx_->DrawTextW(text, len, fmt, rect, fillBrush);
+        d2dCtx_->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, fillBrush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
 
     void CreateTextFormats() {
@@ -514,6 +684,7 @@ private:
 
     std::vector<MetricEntry> BuildEntries(const AppConfig& cfg, const MetricsSnapshot& snap) const {
         std::vector<MetricEntry> list;
+        list.reserve(10);
         wchar_t buf[64];
 
         if (cfg.showCpu) {
@@ -562,9 +733,9 @@ private:
     }
 
     void DrawSparkline(float x, float y, float w, float h, const std::vector<float>& hist, D2D1_COLOR_F col, float strokeW) {
-        if (hist.size() < 2) return;
+        if (hist.size() < 2 || !brTemp_) return;
 
-        // Soft gradient area fill
+        // Lightweight translucent fill + crisp polyline using cached brush (zero per-frame gradient COM churn)
         ID2D1PathGeometry* fillGeo = nullptr;
         if (SUCCEEDED(d2dFactory_->CreatePathGeometry(&fillGeo)) && fillGeo) {
             ID2D1GeometrySink* sink = nullptr;
@@ -581,46 +752,27 @@ private:
                 sink->Close();
                 sink->Release();
 
-                D2D1_GRADIENT_STOP stops[2] = {
-                    { 0.0f, D2D1::ColorF(col.r, col.g, col.b, 0.34f) },
-                    { 1.0f, D2D1::ColorF(col.r, col.g, col.b, 0.02f) }
-                };
-                ID2D1GradientStopCollection* gsc = nullptr;
-                if (SUCCEEDED(d2dCtx_->CreateGradientStopCollection(stops, 2, &gsc)) && gsc) {
-                    ID2D1LinearGradientBrush* lgb = nullptr;
-                    if (SUCCEEDED(d2dCtx_->CreateLinearGradientBrush(
-                        D2D1::LinearGradientBrushProperties(D2D1::Point2F(x, y), D2D1::Point2F(x, y + h)), gsc, &lgb)) && lgb) {
-                        d2dCtx_->FillGeometry(fillGeo, lgb);
-                        lgb->Release();
-                    }
-                    gsc->Release();
-                }
+                brTemp_->SetColor(D2D1::ColorF(col.r, col.g, col.b, 0.18f));
+                d2dCtx_->FillGeometry(fillGeo, brTemp_);
             }
             fillGeo->Release();
         }
 
-        ID2D1SolidColorBrush* br = nullptr;
-        d2dCtx_->CreateSolidColorBrush(col, &br);
-        if (!br) return;
+        brTemp_->SetColor(col);
         float step = w / (float)(hist.size() - 1);
         for (size_t i = 1; i < hist.size(); ++i) {
             float x0 = x + (i - 1) * step;
             float y0 = y + h * (1.0f - std::clamp(hist[i - 1], 0.0f, 1.0f));
             float x1 = x + i * step;
             float y1 = y + h * (1.0f - std::clamp(hist[i], 0.0f, 1.0f));
-            d2dCtx_->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), br, strokeW);
+            d2dCtx_->DrawLine(D2D1::Point2F(x0, y0), D2D1::Point2F(x1, y1), brTemp_, strokeW);
         }
-        br->Release();
     }
 
     void DrawCardLayout(float gx, float gy, float gw, float gh, float s,
                         const std::vector<MetricEntry>& entries,
-                        D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F trackCol, D2D1_COLOR_F divCol, float hover) {
-        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr, *bTrack = nullptr, *bDiv = nullptr;
-        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
-        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
-        d2dCtx_->CreateSolidColorBrush(trackCol, &bTrack);
-        d2dCtx_->CreateSolidColorBrush(divCol, &bDiv);
+                        D2D1_COLOR_F ink2, float hover) {
+        if (!brInk1_ || !brInk2_ || !brTrack_ || !brDiv_ || !brAccent_ || !brTemp_) return;
 
         D2D1_MATRIX_3X2_F prev;
         d2dCtx_->GetTransform(&prev);
@@ -629,35 +781,30 @@ private:
         float lw = gw / s;
         float lh = gh / s;
 
-        ID2D1SolidColorBrush* bDot = nullptr;
-        d2dCtx_->CreateSolidColorBrush(D2D1::ColorF(0.28f, 0.78f, 1.0f, 0.96f), &bDot);
-        d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx + 16.0f, gy + 17.0f), 3.6f, 3.6f), bDot);
-        bDot->Release();
+        brTemp_->SetColor(D2D1::ColorF(0.28f, 0.78f, 1.0f, 0.96f));
+        d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx + 16.0f, gy + 17.0f), 3.6f, 3.6f), brTemp_);
 
         D2D1_RECT_F hdrRect = D2D1::RectF(gx + 25.0f, gy + 6.0f, gx + lw - 14.0f, gy + 28.0f);
-        DrawTextOutlined(L"LiquidGlass", 11, fmtTitle_, hdrRect, bInk2);
+        DrawTextOutlined(L"LiquidGlass", 11, fmtTitle_, hdrRect, brInk2_, DWRITE_TEXT_ALIGNMENT_LEADING);
 
         if (hover > 0.05f) {
             D2D1_COLOR_F gripCol = ink2;
             gripCol.a *= hover * 0.75f;
-            ID2D1SolidColorBrush* bGrip = nullptr;
-            d2dCtx_->CreateSolidColorBrush(gripCol, &bGrip);
-            d2dCtx_->DrawLine(D2D1::Point2F(gx + lw - 14.0f, gy + lh - 6.0f), D2D1::Point2F(gx + lw - 6.0f, gy + lh - 14.0f), bGrip, 1.4f);
-            d2dCtx_->DrawLine(D2D1::Point2F(gx + lw - 10.0f, gy + lh - 6.0f), D2D1::Point2F(gx + lw - 6.0f, gy + lh - 10.0f), bGrip, 1.4f);
-            bGrip->Release();
+            brTemp_->SetColor(gripCol);
+            d2dCtx_->DrawLine(D2D1::Point2F(gx + lw - 14.0f, gy + lh - 6.0f), D2D1::Point2F(gx + lw - 6.0f, gy + lh - 14.0f), brTemp_, 1.4f);
+            d2dCtx_->DrawLine(D2D1::Point2F(gx + lw - 10.0f, gy + lh - 6.0f), D2D1::Point2F(gx + lw - 6.0f, gy + lh - 10.0f), brTemp_, 1.4f);
         }
 
-        d2dCtx_->DrawLine(D2D1::Point2F(gx + 14.0f, gy + 30.0f), D2D1::Point2F(gx + lw - 14.0f, gy + 30.0f), bDiv, 0.8f);
+        d2dCtx_->DrawLine(D2D1::Point2F(gx + 14.0f, gy + 30.0f), D2D1::Point2F(gx + lw - 14.0f, gy + 30.0f), brDiv_, 0.8f);
 
         float rowY = gy + 36.0f;
         for (const auto& e : entries) {
-            ID2D1SolidColorBrush* bAcc = nullptr;
-            d2dCtx_->CreateSolidColorBrush(e.accent, &bAcc);
+            brAccent_->SetColor(e.accent);
 
-            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(gx + 14.0f, rowY + 6.0f, gx + 17.5f, rowY + 18.0f), 1.8f, 1.8f), bAcc);
+            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(gx + 14.0f, rowY + 6.0f, gx + 17.5f, rowY + 18.0f), 1.8f, 1.8f), brAccent_);
 
             D2D1_RECT_F lRect = D2D1::RectF(gx + 23.0f, rowY, gx + 96.0f, rowY + 20.0f);
-            DrawTextOutlined(e.label.c_str(), (UINT32)e.label.size(), fmtLabel_, lRect, bInk2);
+            DrawTextOutlined(e.label.c_str(), (UINT32)e.label.size(), fmtLabel_, lRect, brInk2_, DWRITE_TEXT_ALIGNMENT_LEADING);
 
             if (e.history && !e.history->empty()) {
                 D2D1_COLOR_F spCol = e.accent;
@@ -666,32 +813,25 @@ private:
             }
 
             D2D1_RECT_F vRect = D2D1::RectF(gx + 102.0f, rowY, gx + lw - 14.0f, rowY + 20.0f);
-            DrawTextOutlined(e.value.c_str(), (UINT32)e.value.size(), fmtValue_, vRect, bInk1);
+            DrawTextOutlined(e.value.c_str(), (UINT32)e.value.size(), fmtValue_, vRect, brInk1_, DWRITE_TEXT_ALIGNMENT_TRAILING);
 
             if (e.percent >= 0.0f) {
                 float barX = gx + 23.0f;
                 float barW = lw - 37.0f;
                 float barY = rowY + 22.0f;
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW, barY + 3.2f), 1.6f, 1.6f), bTrack);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + barW, barY + 3.2f), 1.6f, 1.6f), brTrack_);
                 float fillW = barW * std::clamp(e.percent / 100.0f, 0.02f, 1.0f);
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + fillW, barY + 3.2f), 1.6f, 1.6f), bAcc);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(barX, barY, barX + fillW, barY + 3.2f), 1.6f, 1.6f), brAccent_);
             }
-
-            bAcc->Release();
             rowY += 30.0f;
         }
 
         d2dCtx_->SetTransform(prev);
-        bInk1->Release(); bInk2->Release(); bTrack->Release(); bDiv->Release();
     }
 
     void DrawCapsuleLayout(float gx, float gy, float gw, float gh, float s,
-                           const std::vector<MetricEntry>& entries,
-                           D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F divCol) {
-        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr, *bDiv = nullptr;
-        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
-        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
-        d2dCtx_->CreateSolidColorBrush(divCol, &bDiv);
+                           const std::vector<MetricEntry>& entries) {
+        if (!brInk1_ || !brInk2_ || !brDiv_ || !brAccent_) return;
 
         D2D1_MATRIX_3X2_F prev;
         d2dCtx_->GetTransform(&prev);
@@ -705,68 +845,53 @@ private:
         for (int i = 0; i < shown; ++i) {
             float cx = gx + 10.0f + i * cellW;
             if (i > 0) {
-                d2dCtx_->DrawLine(D2D1::Point2F(cx, gy + 11.0f), D2D1::Point2F(cx, gy + lh - 11.0f), bDiv, 0.8f);
+                d2dCtx_->DrawLine(D2D1::Point2F(cx, gy + 11.0f), D2D1::Point2F(cx, gy + lh - 11.0f), brDiv_, 0.8f);
             }
-            ID2D1SolidColorBrush* bAcc = nullptr;
-            d2dCtx_->CreateSolidColorBrush(entries[i].accent, &bAcc);
-            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 10.0f, gy + 15.0f), 3.0f, 3.0f), bAcc);
-            bAcc->Release();
+            brAccent_->SetColor(entries[i].accent);
+            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + 10.0f, gy + 15.0f), 3.0f, 3.0f), brAccent_);
 
             D2D1_RECT_F lRect = D2D1::RectF(cx + 16.0f, gy + 6.0f, cx + cellW - 4.0f, gy + 23.0f);
-            DrawTextOutlined(entries[i].label.c_str(), (UINT32)entries[i].label.size(), fmtTitle_, lRect, bInk2);
+            DrawTextOutlined(entries[i].label.c_str(), (UINT32)entries[i].label.size(), fmtTitle_, lRect, brInk2_, DWRITE_TEXT_ALIGNMENT_LEADING);
 
             D2D1_RECT_F vRect = D2D1::RectF(cx + 6.0f, gy + 22.0f, cx + cellW - 6.0f, gy + 43.0f);
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
-            DrawTextOutlined(entries[i].value.c_str(), (UINT32)entries[i].value.size(), fmtLabel_, vRect, bInk1);
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            DrawTextOutlined(entries[i].value.c_str(), (UINT32)entries[i].value.size(), fmtLabel_, vRect, brInk1_, DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
         d2dCtx_->SetTransform(prev);
-        bInk1->Release(); bInk2->Release(); bDiv->Release();
     }
 
     void DrawArc(float cx, float cy, float r, float startDeg, float sweepDeg, D2D1_COLOR_F col, float strokeW) {
-        if (sweepDeg <= 0.5f) return;
+        if (sweepDeg <= 0.5f || !brTemp_) return;
         ID2D1PathGeometry* geo = nullptr;
         d2dFactory_->CreatePathGeometry(&geo);
         if (!geo) return;
         ID2D1GeometrySink* sink = nullptr;
-        geo->Open(&sink);
+        if (SUCCEEDED(geo->Open(&sink)) && sink) {
+            float sRad = startDeg * 0.01745329f;
+            float eRad = (startDeg + std::min(sweepDeg, 359.5f)) * 0.01745329f;
+            D2D1_POINT_2F p0 = D2D1::Point2F(cx + std::cos(sRad) * r, cy + std::sin(sRad) * r);
+            D2D1_POINT_2F p1 = D2D1::Point2F(cx + std::cos(eRad) * r, cy + std::sin(eRad) * r);
 
-        float sRad = startDeg * 0.01745329f;
-        float eRad = (startDeg + std::min(sweepDeg, 359.5f)) * 0.01745329f;
-        D2D1_POINT_2F p0 = D2D1::Point2F(cx + std::cos(sRad) * r, cy + std::sin(sRad) * r);
-        D2D1_POINT_2F p1 = D2D1::Point2F(cx + std::cos(eRad) * r, cy + std::sin(eRad) * r);
+            sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc(D2D1::ArcSegment(
+                p1, D2D1::SizeF(r, r), 0.0f,
+                D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                sweepDeg > 180.0f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL
+            ));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            sink->Close();
+            sink->Release();
 
-        sink->BeginFigure(p0, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink->AddArc(D2D1::ArcSegment(
-            p1, D2D1::SizeF(r, r), 0.0f,
-            D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            sweepDeg > 180.0f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL
-        ));
-        sink->EndFigure(D2D1_FIGURE_END_OPEN);
-        sink->Close();
-        sink->Release();
-
-        ID2D1SolidColorBrush* br = nullptr;
-        d2dCtx_->CreateSolidColorBrush(col, &br);
-        ID2D1StrokeStyle* st = nullptr;
-        D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND);
-        d2dFactory_->CreateStrokeStyle(&sp, nullptr, 0, &st);
-
-        d2dCtx_->DrawGeometry(geo, br, strokeW, st);
-
-        SafeRelease(st);
-        SafeRelease(br);
-        SafeRelease(geo);
+            brTemp_->SetColor(col);
+            d2dCtx_->DrawGeometry(geo, brTemp_, strokeW, roundStroke_);
+        }
+        geo->Release();
     }
 
     void DrawOrbLayout(float gx, float gy, float gw, float gh, float s,
                        const AppConfig& cfg, const MetricsSnapshot& snap,
-                       D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F trackCol) {
-        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr;
-        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
-        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
+                       D2D1_COLOR_F trackCol) {
+        if (!brInk1_ || !brInk2_) return;
 
         D2D1_MATRIX_3X2_F prev;
         d2dCtx_->GetTransform(&prev);
@@ -806,28 +931,22 @@ private:
         DrawArc(cx, cy, ringR, -90.0f, std::clamp(pct, 2.0f, 100.0f) * 3.6f, acc, 6.0f);
 
         DrawTextOutlined(title.c_str(), (UINT32)title.size(), fmtTiny_,
-            D2D1::RectF(gx + 10.0f, cy - 31.0f, gx + lw - 10.0f, cy - 14.0f), bInk2);
+            D2D1::RectF(gx + 10.0f, cy - 31.0f, gx + lw - 10.0f, cy - 14.0f), brInk2_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
         IDWriteTextFormat* valFmt = (cfg.orbMetricIndex == 3) ? fmtTitle_ : fmtBig_;
-        valFmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
         DrawTextOutlined(mainVal.c_str(), (UINT32)mainVal.size(), valFmt,
-            D2D1::RectF(gx + 8.0f, cy - 14.0f, gx + lw - 8.0f, cy + 16.0f), bInk1);
-        if (valFmt == fmtTitle_) fmtTitle_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+            D2D1::RectF(gx + 8.0f, cy - 14.0f, gx + lw - 8.0f, cy + 16.0f), brInk1_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
         DrawTextOutlined(subVal.c_str(), (UINT32)subVal.size(), fmtTiny_,
-            D2D1::RectF(gx + 10.0f, cy + 16.0f, gx + lw - 10.0f, cy + 33.0f), bInk2);
+            D2D1::RectF(gx + 10.0f, cy + 16.0f, gx + lw - 10.0f, cy + 33.0f), brInk2_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
         d2dCtx_->SetTransform(prev);
-        bInk1->Release(); bInk2->Release();
     }
 
     void DrawTileLayout(float gx, float gy, float gw, float gh, float s,
                         const std::vector<MetricEntry>& entries,
-                        D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F trackCol) {
-        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr, *bTrack = nullptr;
-        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
-        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
-        d2dCtx_->CreateSolidColorBrush(trackCol, &bTrack);
+                        D2D1_COLOR_F trackCol) {
+        if (!brInk1_ || !brInk2_ || !brTrack_ || !brAccent_ || !brTemp_) return;
 
         D2D1_MATRIX_3X2_F prev;
         d2dCtx_->GetTransform(&prev);
@@ -839,6 +958,10 @@ private:
         float cw = (lw - pad * 3.0f) * 0.5f;
         float ch = (lh - pad * 3.0f) * 0.5f;
 
+        D2D1_COLOR_F cellBg = trackCol;
+        cellBg.a *= 0.65f;
+        brTemp_->SetColor(cellBg);
+
         int shown = std::min((int)entries.size(), 4);
         for (int i = 0; i < shown; ++i) {
             int col = i % 2;
@@ -846,45 +969,31 @@ private:
             float x = gx + pad + col * (cw + pad);
             float y = gy + pad + row * (ch + pad);
 
-            D2D1_COLOR_F cellBg = trackCol;
-            cellBg.a *= 0.65f;
-            ID2D1SolidColorBrush* bCell = nullptr;
-            d2dCtx_->CreateSolidColorBrush(cellBg, &bCell);
-            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + cw, y + ch), 12.0f, 12.0f), bCell);
-            bCell->Release();
+            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + cw, y + ch), 12.0f, 12.0f), brTemp_);
 
-            ID2D1SolidColorBrush* bAcc = nullptr;
-            d2dCtx_->CreateSolidColorBrush(entries[i].accent, &bAcc);
-            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 11.0f, y + 14.0f), 3.2f, 3.2f), bAcc);
+            brAccent_->SetColor(entries[i].accent);
+            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + 11.0f, y + 14.0f), 3.2f, 3.2f), brAccent_);
 
             DrawTextOutlined(entries[i].label.c_str(), (UINT32)entries[i].label.size(), fmtTitle_,
-                D2D1::RectF(x + 18.0f, y + 5.0f, x + cw - 4.0f, y + 23.0f), bInk2);
+                D2D1::RectF(x + 18.0f, y + 5.0f, x + cw - 4.0f, y + 23.0f), brInk2_, DWRITE_TEXT_ALIGNMENT_LEADING);
 
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             DrawTextOutlined(entries[i].value.c_str(), (UINT32)entries[i].value.size(), fmtLabel_,
-                D2D1::RectF(x + 4.0f, y + 25.0f, x + cw - 4.0f, y + 48.0f), bInk1);
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                D2D1::RectF(x + 4.0f, y + 25.0f, x + cw - 4.0f, y + 48.0f), brInk1_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
             if (entries[i].percent >= 0.0f) {
                 float bx = x + 8.0f, bw = cw - 16.0f, by = y + ch - 11.0f;
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + 3.5f), 1.7f, 1.7f), bTrack);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + 3.5f), 1.7f, 1.7f), brTrack_);
                 float fw = bw * std::clamp(entries[i].percent / 100.0f, 0.04f, 1.0f);
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + fw, by + 3.5f), 1.7f, 1.7f), bAcc);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + fw, by + 3.5f), 1.7f, 1.7f), brAccent_);
             }
-            bAcc->Release();
         }
 
         d2dCtx_->SetTransform(prev);
-        bInk1->Release(); bInk2->Release(); bTrack->Release();
     }
 
     void DrawVerticalLayout(float gx, float gy, float gw, float gh, float s,
-                            const std::vector<MetricEntry>& entries,
-                            D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F trackCol) {
-        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr, *bTrack = nullptr;
-        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
-        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
-        d2dCtx_->CreateSolidColorBrush(trackCol, &bTrack);
+                            const std::vector<MetricEntry>& entries) {
+        if (!brInk1_ || !brInk2_ || !brTrack_ || !brAccent_) return;
 
         D2D1_MATRIX_3X2_F prev;
         d2dCtx_->GetTransform(&prev);
@@ -896,53 +1005,46 @@ private:
 
         for (int i = 0; i < shown; ++i) {
             const auto& e = entries[i];
-            ID2D1SolidColorBrush* bAcc = nullptr;
-            d2dCtx_->CreateSolidColorBrush(e.accent, &bAcc);
+            brAccent_->SetColor(e.accent);
 
-            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx + 13.0f, y + 8.0f), 3.0f, 3.0f), bAcc);
+            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx + 13.0f, y + 8.0f), 3.0f, 3.0f), brAccent_);
             DrawTextOutlined(e.label.c_str(), (UINT32)e.label.size(), fmtTiny_,
-                D2D1::RectF(gx + 18.0f, y, gx + lw - 8.0f, y + 16.0f), bInk2);
+                D2D1::RectF(gx + 18.0f, y, gx + lw - 8.0f, y + 16.0f), brInk2_, DWRITE_TEXT_ALIGNMENT_LEADING);
 
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
             DrawTextOutlined(e.value.c_str(), (UINT32)e.value.size(), fmtLabel_,
-                D2D1::RectF(gx + 6.0f, y + 14.0f, gx + lw - 6.0f, y + 34.0f), bInk1);
-            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+                D2D1::RectF(gx + 6.0f, y + 14.0f, gx + lw - 6.0f, y + 34.0f), brInk1_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
             if (e.percent >= 0.0f) {
                 float bx = gx + 12.0f, bw = lw - 24.0f, by = y + 35.0f;
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + 3.0f), 1.5f, 1.5f), bTrack);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + 3.0f), 1.5f, 1.5f), brTrack_);
                 float fw = bw * std::clamp(e.percent / 100.0f, 0.04f, 1.0f);
-                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + fw, by + 3.0f), 1.5f, 1.5f), bAcc);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + fw, by + 3.0f), 1.5f, 1.5f), brAccent_);
             }
-            bAcc->Release();
             y += 44.0f;
         }
 
         d2dCtx_->SetTransform(prev);
-        bInk1->Release(); bInk2->Release(); bTrack->Release();
     }
 
     void DrawTuckedIndicator(float gx, float gy, float gw, float gh, float dpi, DockEdge edge, D2D1_COLOR_F ink) {
+        if (!brTemp_) return;
         D2D1_COLOR_F pillCol = ink;
         pillCol.a = 0.72f;
-        ID2D1SolidColorBrush* br = nullptr;
-        d2dCtx_->CreateSolidColorBrush(pillCol, &br);
-        if (!br) return;
+        brTemp_->SetColor(pillCol);
 
         float t = 3.5f * dpi;
         if (edge == DockEdge::Left) {
             float x = gx + gw - 7.5f * dpi;
             float h = std::min(gh * 0.42f, 46.0f * dpi);
-            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, gy + (gh - h) * 0.5f, x + t, gy + (gh + h) * 0.5f), t * 0.5f, t * 0.5f), br);
+            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, gy + (gh - h) * 0.5f, x + t, gy + (gh + h) * 0.5f), t * 0.5f, t * 0.5f), brTemp_);
         } else if (edge == DockEdge::Right) {
             float x = gx + 4.0f * dpi;
             float h = std::min(gh * 0.42f, 46.0f * dpi);
-            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, gy + (gh - h) * 0.5f, x + t, gy + (gh + h) * 0.5f), t * 0.5f, t * 0.5f), br);
+            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, gy + (gh - h) * 0.5f, x + t, gy + (gh + h) * 0.5f), t * 0.5f, t * 0.5f), brTemp_);
         } else if (edge == DockEdge::Top) {
             float y = gy + gh - 7.5f * dpi;
             float w = std::min(gw * 0.42f, 46.0f * dpi);
-            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(gx + (gw - w) * 0.5f, y, gx + (gw + w) * 0.5f, y + t), t * 0.5f, t * 0.5f), br);
+            d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(gx + (gw - w) * 0.5f, y, gx + (gw + w) * 0.5f, y + t), t * 0.5f, t * 0.5f), brTemp_);
         }
-        br->Release();
     }
 };

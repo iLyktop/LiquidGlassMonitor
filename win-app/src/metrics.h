@@ -103,6 +103,10 @@ public:
         return snap_;
     }
 
+    uint64_t GetVersion() const {
+        return snapVersion_.load(std::memory_order_relaxed);
+    }
+
     static std::wstring FormatSpeed(double bps) {
         wchar_t buf[64];
         if (bps < 1024.0) {
@@ -119,6 +123,7 @@ public:
 
 private:
     std::atomic<bool> running_{false};
+    std::atomic<uint64_t> snapVersion_{0};
     HANDLE workerThread_ = nullptr;
     mutable WinMutex snapMtx_;
     MetricsSnapshot snap_;
@@ -443,6 +448,7 @@ private:
                 snap_.gpuHistory.assign(gpuHist.begin(), gpuHist.end());
                 snap_.netHistory.assign(netHist.begin(), netHist.end());
                 snap_.customValues = std::move(cVals);
+                snapVersion_.fetch_add(1, std::memory_order_release);
             }
         }
 

@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.0.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.0.1.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -62,15 +62,13 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
-            --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 (\`LiquidGlassMonitor_Win64_v2.0.zip\`)
-          - 彻底修复悬浮窗背景矩形阴影（默认关闭，可按需开启紧致贴合阴影）
-          - 修复黑底清晰度并新增可选文字描边：**自动反色 / 白字包黑边 / 黑字包白边 / 关闭**
-          - 全新 Direct2D 现代控制中心 + **电脑全硬件信息大全**（CPU/GPU/NVML/内存槽位/主板/磁盘/网卡/显示器）
-          - 支持关闭窗口最小化到托盘、托盘退出、一键开机自启动
+            --title "LiquidGlass Monitor Suite $TAG (Windows 性能重构版 + Android)" \
+            --notes "### Windows 端 v2.0.1 深度性能优化 (\`LiquidGlassMonitor_Win64_v2.0.1.zip\`)
+          - **修复混合显卡（如 i9-13900H 核显+独显）桌面掉帧**：自动枚举并绑定拥有桌面输出的核显适配器，确保 DXGI 零拷贝抓屏生效、不唤醒独显、不触发 GDI \`BitBlt\` 拖垮 \`dwm.exe\`
+          - **自适应帧率 + 内核级等待**：彻底移除无节流死循环与每帧多余 \`DComp::Commit\`，采用 \`MsgWaitForMultipleObjects\`（拖拽动画 60fps / 背后有动态内容 30fps / 桌面静止 15fps / 靠边隐藏 4fps，鼠标交互 0ms 即时唤醒）
+          - **零管线阻塞异步亮度采样**：双缓冲 64×64 Staging + \`D3D11_MAP_FLAG_DO_NOT_WAIT\`，不再同步卡死 GPU 队列；静止时仅拷贝悬浮窗局部区域
+          - **Direct2D 画刷与 DirectWrite 文本布局缓存**：消除每帧上百次文本排版和 COM 画刷创建开销
 
           ### Android 端 (\`iLykHardwareMonitor_v2.0.apk\`)
-          - 100% 纯原生 Kotlin + Jetpack Compose + Material 3（零 WebView）
-          - 完整原生硬件信息查询 + 实时传感器监控
-          - 全新重构潮流悬浮窗与自定义工坊（4 形态、5 主题、文字描边模式、自由组合指标、靠边隐藏与穿透锁）" \
+          - 100% 纯原生 Kotlin + Jetpack Compose + Material 3（零 WebView）" \
             --latest
