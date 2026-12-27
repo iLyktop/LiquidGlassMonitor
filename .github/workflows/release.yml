@@ -1,0 +1,50 @@
+name: Release Windows x64
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish self-contained single-file Windows x64 exe
+        shell: pwsh
+        run: |
+          dotnet publish src/LiquidGlassMonitor/LiquidGlassMonitor.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=none -p:DebugSymbols=false `
+            -o publish
+          Copy-Item "docs/使用说明.txt" -Destination "publish/使用说明.txt" -Force
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith("v")) { $tag = "v1.0.0" }
+          $zipName = "LiquidGlassMonitor-$tag-win-x64.zip"
+          Compress-Archive -Path "publish/LiquidGlassMonitor.exe","publish/使用说明.txt" -DestinationPath $zipName -Force
+          "ZIP_NAME=$zipName" >> $env:GITHUB_ENV
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notes = "Windows 桌面液态玻璃实时系统监控悬浮窗 $($env:RELEASE_TAG)：支持实时背景折射、自适应背景配色、Q 弹果冻拖动物理、桌面靠边自动隐藏、5 种可切换形态（灵动卡片 / 悬浮水滴球 / 侧边胶囊 / 精致迷你块 / 波形监控板）以及自定义添加监控指标。解压即用，已内置 .NET 8 运行时。"
+          gh release create $env:RELEASE_TAG $env:ZIP_NAME `
+            --title "LiquidGlass Monitor $($env:RELEASE_TAG)" `
+            --notes $notes
