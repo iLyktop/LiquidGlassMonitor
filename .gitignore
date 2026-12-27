@@ -1,12 +1,14 @@
-bin/
-obj/
+# Windows build artifacts
+win-app/*.exe
+win-app/*.res
+win-app/*.o
 dist/
-TestResults/
-.vs/
-.vscode/
-*.user
-*.suo
-*.dmp
-*.log
-Thumbs.db
-.DS_Store
+
+# Android build artifacts
+android-app/.gradle/
+android-app/.kotlin/
+android-app/local.properties
+android-app/app/build/
+android-app/app/*.jks
+*.apk
+*.zip
