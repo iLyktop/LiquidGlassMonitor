@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LiquidGlassMonitor/LiquidGlassMonitor.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LiquidGlassMonitor.Tests/LiquidGlassMonitor.Tests.csproj" />
+  </Folder>
+</Solution>

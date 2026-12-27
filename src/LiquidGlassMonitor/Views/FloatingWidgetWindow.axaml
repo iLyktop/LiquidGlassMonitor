@@ -1,0 +1,141 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="using:LiquidGlassMonitor.Controls"
+        x:Class="LiquidGlassMonitor.Views.FloatingWidgetWindow"
+        Title="LiquidGlassMonitor"
+        SystemDecorations="None"
+        TransparencyLevelHint="Transparent"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        CanResize="False"
+        Topmost="True"
+        SizeToContent="WidthAndHeight"
+        ExtendClientAreaToDecorationsHint="False">
+
+  <Window.ContextMenu>
+    <ContextMenu x:Name="WidgetMenu">
+      <MenuItem Header="切换悬浮形态">
+        <MenuItem x:Name="MenuShapeCard" Header="灵动卡片 (Card)" Click="OnSelectShapeCard" />
+        <MenuItem x:Name="MenuShapeOrb" Header="悬浮水滴球 (Orb)" Click="OnSelectShapeOrb" />
+        <MenuItem x:Name="MenuShapeVertical" Header="侧边胶囊 (Vertical)" Click="OnSelectShapeVertical" />
+        <MenuItem x:Name="MenuShapeCompact" Header="精致迷你块 (Compact)" Click="OnSelectShapeCompact" />
+        <MenuItem x:Name="MenuShapeDashboard" Header="波形监控板 (Dashboard)" Click="OnSelectShapeDashboard" />
+      </MenuItem>
+      <MenuItem Header="自适应背景颜色">
+        <MenuItem x:Name="MenuColorTinted" Header="色彩融合自适应" Click="OnSelectColorTinted" />
+        <MenuItem x:Name="MenuColorAdaptive" Header="纯净自适应" Click="OnSelectColorAdaptive" />
+        <MenuItem x:Name="MenuColorDark" Header="深色液态玻璃" Click="OnSelectColorDark" />
+        <MenuItem x:Name="MenuColorLight" Header="浅色液态玻璃" Click="OnSelectColorLight" />
+      </MenuItem>
+      <Separator />
+      <MenuItem x:Name="MenuAutoHide" Header="靠边自动隐藏" ToggleType="CheckBox" Click="OnToggleAutoHide" />
+      <MenuItem x:Name="MenuTopmost" Header="始终置顶" ToggleType="CheckBox" Click="OnToggleTopmost" />
+      <MenuItem x:Name="MenuClickThrough" Header="鼠标穿透（锁定）" ToggleType="CheckBox" Click="OnToggleClickThrough" />
+      <Separator />
+      <MenuItem Header="设置与自定义指标..." Click="OnOpenSettings" />
+      <MenuItem Header="重置位置到屏幕右侧" Click="OnResetPosition" />
+      <Separator />
+      <MenuItem Header="退出程序" Click="OnExitApp" />
+    </ContextMenu>
+  </Window.ContextMenu>
+
+  <!-- 48px transparent physics margin on all sides prevents clipping during spring squash/tilt/overshoot -->
+  <Grid x:Name="PhysicsRoot" Margin="48" Background="{x:Null}" ClipToBounds="False">
+    <Grid x:Name="GlassHost"
+          ClipToBounds="False"
+          Cursor="SizeAll"
+          Background="{x:Null}">
+
+      <controls:LiquidGlassSurface x:Name="GlassSurface"
+                                   BackdropMode="DesktopCapture"
+                                   EnableShadow="True"
+                                   CornerRadius="26"
+                                   HorizontalAlignment="Stretch"
+                                   VerticalAlignment="Stretch">
+        <Grid x:Name="ContentHost" ClipToBounds="True">
+
+          <!-- Shape containers are built/swapped dynamically in code-behind for crisp scaling & zero Avalonia blur -->
+          <Border x:Name="MorphContainer" Background="#01000000" ClipToBounds="True" />
+
+          <!-- Subtle luminous peek strip indicator when docked & hidden -->
+          <Border x:Name="PeekIndicator"
+                  IsVisible="False"
+                  Background="#A0FFFFFF"
+                  CornerRadius="3"
+                  IsHitTestVisible="False" />
+
+          <!-- Hover quick actions bar (top-right inside glass) -->
+          <Border x:Name="QuickBar"
+                  Opacity="0"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Top"
+                  Margin="0,8,10,0"
+                  CornerRadius="12"
+                  Padding="4,2"
+                  Background="#33000000"
+                  BorderBrush="#33FFFFFF"
+                  BorderThickness="0.8"
+                  ZIndex="20">
+            <Border.Transitions>
+              <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+              </Transitions>
+            </Border.Transitions>
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button x:Name="BtnCycleShape"
+                      ToolTip.Tip="切换悬浮形态"
+                      Width="22" Height="22" Padding="0"
+                      Background="Transparent" BorderThickness="0"
+                      CornerRadius="8" Cursor="Hand"
+                      Click="OnCycleShapeClick">
+                <TextBlock x:Name="TxtBtnShape" Text="◈" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E6FFFFFF" />
+              </Button>
+              <Button x:Name="BtnPinToggle"
+                      ToolTip.Tip="开启/关闭靠边自动隐藏"
+                      Width="22" Height="22" Padding="0"
+                      Background="Transparent" BorderThickness="0"
+                      CornerRadius="8" Cursor="Hand"
+                      Click="OnQuickAutoHideClick">
+                <TextBlock x:Name="TxtBtnPin" Text="◫" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E6FFFFFF" />
+              </Button>
+              <Button x:Name="BtnSettings"
+                      ToolTip.Tip="打开设置与自定义指标"
+                      Width="22" Height="22" Padding="0"
+                      Background="Transparent" BorderThickness="0"
+                      CornerRadius="8" Cursor="Hand"
+                      Click="OnOpenSettings">
+                <TextBlock x:Name="TxtBtnSettings" Text="⚙" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#E6FFFFFF" />
+              </Button>
+            </StackPanel>
+          </Border>
+
+          <!-- Subtle bottom-right interactive resize grip -->
+          <Border x:Name="ResizeGrip"
+                  Opacity="0"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  Width="18" Height="18"
+                  Margin="0,0,4,4"
+                  Background="Transparent"
+                  Cursor="BottomRightCorner"
+                  ZIndex="21"
+                  ToolTip.Tip="拖拽调整大小（或 Ctrl+滚轮缩放）">
+            <Border.Transitions>
+              <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.18" />
+              </Transitions>
+            </Border.Transitions>
+            <Path Data="M 13,4 L 4,13 M 13,8.5 L 8.5,13"
+                  Stroke="#99FFFFFF"
+                  StrokeThickness="1.3"
+                  StrokeLineCap="Round"
+                  HorizontalAlignment="Right"
+                  VerticalAlignment="Bottom"
+                  Margin="0,0,3,3" />
+          </Border>
+
+        </Grid>
+      </controls:LiquidGlassSurface>
+    </Grid>
+  </Grid>
+</Window>

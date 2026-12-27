@@ -1,0 +1,320 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="LiquidGlassMonitor.Views.SettingsWindow"
+        Title="LiquidGlass Monitor · 设置中心"
+        Width="760" Height="640"
+        MinWidth="680" MinHeight="560"
+        WindowStartupLocation="CenterScreen"
+        Icon="avares://LiquidGlassMonitor/Assets/app-icon.png"
+        Background="#0F172A">
+
+  <Window.Styles>
+    <Style Selector="TextBlock">
+      <Setter Property="Foreground" Value="#E2E8F0" />
+    </Style>
+    <Style Selector="TextBlock.SectionTitle">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="#F8FAFC" />
+      <Setter Property="Margin" Value="0,4,0,6" />
+    </Style>
+    <Style Selector="TextBlock.Hint">
+      <Setter Property="FontSize" Value="11.5" />
+      <Setter Property="Foreground" Value="#94A3B8" />
+    </Style>
+    <Style Selector="Border.Card">
+      <Setter Property="Background" Value="#1E293B" />
+      <Setter Property="BorderBrush" Value="#334155" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="Button.ShapeCard">
+      <Setter Property="Background" Value="#1E293B" />
+      <Setter Property="BorderBrush" Value="#334155" />
+      <Setter Property="BorderThickness" Value="1.5" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="12,10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.ShapeCard.selected">
+      <Setter Property="Background" Value="#1E3A5F" />
+      <Setter Property="BorderBrush" Value="#38BDF8" />
+    </Style>
+    <Style Selector="Button.Primary">
+      <Setter Property="Background" Value="#0284C7" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="14,7" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.Ghost">
+      <Setter Property="Background" Value="#273449" />
+      <Setter Property="Foreground" Value="#E2E8F0" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,5" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="18,14,18,14">
+    <!-- Header -->
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="2,0,0,12">
+      <Image Source="avares://LiquidGlassMonitor/Assets/app-icon.png" Width="36" Height="36" />
+      <StackPanel VerticalAlignment="Center" Spacing="1">
+        <TextBlock Text="LiquidGlass Monitor 设置中心" FontSize="17" FontWeight="Bold" Foreground="#F8FAFC" />
+        <TextBlock Text="实时液态玻璃折射 · 自适应背景配色 · Q 弹物理拖动 · 靠边自动隐藏" FontSize="11.5" Foreground="#94A3B8" />
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Tabs -->
+    <TabControl Grid.Row="1">
+
+      <!-- Tab 1: Metrics -->
+      <TabItem Header="  监控项目  ">
+        <ScrollViewer Padding="2,10,6,10">
+          <StackPanel Spacing="12">
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="2">
+                    <TextBlock Classes="SectionTitle" Text="已配置指标" Margin="0" />
+                    <TextBlock Classes="Hint" Text="勾选启用即可实时显示在悬浮窗中，支持改名、改色、调整顺序和波形曲线开关。" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Classes="Primary" Content="+ 添加自定义指标" Click="OnToggleAddCustomPanel" VerticalAlignment="Center" />
+                </Grid>
+
+                <!-- Expandable Custom Metric Builder -->
+                <Border x:Name="AddCustomPanel"
+                        IsVisible="False"
+                        Background="#0F172A"
+                        BorderBrush="#38BDF8"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="12">
+                  <StackPanel Spacing="8">
+                    <TextBlock Text="添加自定义监控项" FontWeight="SemiBold" FontSize="13" Foreground="#38BDF8" />
+                    <Grid ColumnDefinitions="120,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="10">
+                      <TextBlock Grid.Row="0" Grid.Column="0" Text="指标类型" VerticalAlignment="Center" />
+                      <ComboBox x:Name="CmbCustomKind" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Stretch" SelectedIndex="0" SelectionChanged="OnCustomKindChanged">
+                        <ComboBoxItem Content="自定义 Ping 延迟 (主机 / IP)" />
+                        <ComboBoxItem Content="自定义磁盘空间 (盘符，如 D:)" />
+                        <ComboBoxItem Content="自定义 Windows 性能计数器 (PDH)" />
+                        <ComboBoxItem Content="自定义命令输出 (CMD / 刷新间隔)" />
+                      </ComboBox>
+
+                      <TextBlock Grid.Row="1" Grid.Column="0" Text="显示名称" VerticalAlignment="Center" />
+                      <TextBox x:Name="TxtCustomLabel" Grid.Row="1" Grid.Column="1" Watermark="例如：游戏延迟 / D盘 / 温度" />
+
+                      <TextBlock x:Name="LblCustomTarget" Grid.Row="2" Grid.Column="0" Text="主机或 IP" VerticalAlignment="Center" />
+                      <TextBox x:Name="TxtCustomTarget" Grid.Row="2" Grid.Column="1" Watermark="例如：223.5.5.5" />
+
+                      <TextBlock x:Name="LblCustomExtra" Grid.Row="3" Grid.Column="0" Text="刷新间隔(秒)" VerticalAlignment="Center" />
+                      <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                        <TextBox x:Name="TxtCustomUnit" Width="90" Watermark="单位(可选)" IsVisible="False" />
+                        <TextBox x:Name="TxtCustomScale" Width="80" Text="1.0" Watermark="倍率" IsVisible="False" />
+                        <NumericUpDown x:Name="NumCustomRefresh" Width="110" Minimum="2" Maximum="120" Value="3" FormatString="0" />
+                        <TextBox x:Name="TxtCustomColor" Width="100" Text="#38BDF8" Watermark="#RRGGBB" />
+                      </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+                      <Button Classes="Ghost" Content="取消" Click="OnCancelAddCustom" />
+                      <Button Classes="Primary" Content="确认添加" Click="OnConfirmAddCustom" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+
+                <!-- Dynamic list of metrics -->
+                <StackPanel x:Name="MetricsListPanel" Spacing="6" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Tab 2: Shape & Behavior -->
+      <TabItem Header="  形态与行为  ">
+        <ScrollViewer Padding="2,10,6,10">
+          <StackPanel Spacing="12">
+            <!-- 5 Morphable Shapes -->
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="悬浮窗形态（随时可在浮窗右上角一键切换）" Margin="0" />
+                <UniformGrid Columns="5" Margin="0,2,0,0">
+                  <Button x:Name="BtnShapeCard" Classes="ShapeCard" Margin="3" Click="OnPickShapeCard">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="▦" FontSize="22" HorizontalAlignment="Center" Foreground="#38BDF8" />
+                      <TextBlock Text="灵动卡片" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="默认网格" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="BtnShapeOrb" Classes="ShapeCard" Margin="3" Click="OnPickShapeOrb">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="◉" FontSize="22" HorizontalAlignment="Center" Foreground="#A78BFA" />
+                      <TextBlock Text="水滴球" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="单击切指标" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="BtnShapeVertical" Classes="ShapeCard" Margin="3" Click="OnPickShapeVertical">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="▮" FontSize="22" HorizontalAlignment="Center" Foreground="#34D399" />
+                      <TextBlock Text="侧边胶囊" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="适合贴边" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="BtnShapeCompact" Classes="ShapeCard" Margin="3" Click="OnPickShapeCompact">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="▭" FontSize="22" HorizontalAlignment="Center" Foreground="#60A5FA" />
+                      <TextBlock Text="精致迷你" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="超省空间" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="BtnShapeDashboard" Classes="ShapeCard" Margin="3" Click="OnPickShapeDashboard">
+                    <StackPanel Spacing="4">
+                      <TextBlock Text="▤" FontSize="22" HorizontalAlignment="Center" Foreground="#FB923C" />
+                      <TextBlock Text="波形看板" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                      <TextBlock Text="大曲线图" FontSize="10" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </UniformGrid>
+              </StackPanel>
+            </Border>
+
+            <!-- Size & Position -->
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="尺寸与圆角（也可在浮窗上 Ctrl + 滚轮快速缩放）" Margin="0" />
+                <Grid ColumnDefinitions="130,*,64" RowDefinitions="Auto,Auto" RowSpacing="10">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="整体缩放比例" VerticalAlignment="Center" />
+                  <Slider x:Name="SldScale" Grid.Row="0" Grid.Column="1" Minimum="0.7" Maximum="1.8" TickFrequency="0.05" ValueChanged="OnLayoutSliderChanged" />
+                  <TextBlock x:Name="TxtScaleVal" Grid.Row="0" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="1.00x" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="圆角柔和度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldRadiusScale" Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="1.5" TickFrequency="0.05" ValueChanged="OnLayoutSliderChanged" />
+                  <TextBlock x:Name="TxtRadiusVal" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="1.00x" />
+                </Grid>
+                <Button Classes="Ghost" Content="重置悬浮窗到屏幕右侧" Click="OnResetPositionClick" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+
+            <!-- Edge Auto-Hide & Behavior -->
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="靠边自动隐藏与窗口行为" Margin="0" />
+                <WrapPanel Orientation="Horizontal" Margin="0,0,0,4">
+                  <ToggleSwitch x:Name="TglAutoHide" Content="桌面靠边自动隐藏" Margin="0,0,24,0" IsCheckedChanged="OnBehaviorChanged" />
+                  <ToggleSwitch x:Name="TglTopmost" Content="始终置顶" Margin="0,0,24,0" IsCheckedChanged="OnBehaviorChanged" />
+                  <ToggleSwitch x:Name="TglClickThrough" Content="鼠标穿透（可在托盘解锁）" Margin="0,0,24,0" IsCheckedChanged="OnBehaviorChanged" />
+                  <ToggleSwitch x:Name="TglAutoStart" Content="开机自动启动" IsCheckedChanged="OnAutoStartChanged" />
+                </WrapPanel>
+                <Grid ColumnDefinitions="130,*,64" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="贴边吸附距离" VerticalAlignment="Center" />
+                  <Slider x:Name="SldSnapDist" Grid.Row="0" Grid.Column="1" Minimum="8" Maximum="72" ValueChanged="OnLayoutSliderChanged" />
+                  <TextBlock x:Name="TxtSnapVal" Grid.Row="0" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="26 px" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="自动隐藏延迟" VerticalAlignment="Center" />
+                  <Slider x:Name="SldHideDelay" Grid.Row="1" Grid.Column="1" Minimum="150" Maximum="2500" ValueChanged="OnLayoutSliderChanged" />
+                  <TextBlock x:Name="TxtHideDelayVal" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="450 ms" />
+
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="隐藏后露边宽度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldPeekWidth" Grid.Row="2" Grid.Column="1" Minimum="4" Maximum="24" ValueChanged="OnLayoutSliderChanged" />
+                  <TextBlock x:Name="TxtPeekVal" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="10 px" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Tab 3: Liquid Glass & Physics -->
+      <TabItem Header="  液态玻璃与动效  ">
+        <ScrollViewer Padding="2,10,6,10">
+          <StackPanel Spacing="12">
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="自适应背景配色模式" Margin="0" />
+                <ComboBox x:Name="CmbColorMode" HorizontalAlignment="Stretch" SelectionChanged="OnColorModeChanged">
+                  <ComboBoxItem Content="色彩融合自适应（推荐：自动提取背景主色并微润色玻璃与文字）" />
+                  <ComboBoxItem Content="纯净自适应（自动随背景明暗切换深黑/亮白文字）" />
+                  <ComboBoxItem Content="始终深色液态玻璃" />
+                  <ComboBoxItem Content="始终浅色液态玻璃" />
+                </ComboBox>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="液态玻璃光学参数" Margin="0" />
+                <Grid ColumnDefinitions="130,*,64" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="10">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Text="玻璃通透度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldTransparency" Grid.Row="0" Grid.Column="1" Minimum="0.15" Maximum="1.0" ValueChanged="OnGlassSliderChanged" />
+                  <TextBlock x:Name="TxtTransparencyVal" Grid.Row="0" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="0.84" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="0" Text="折射强度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldRefraction" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="140" ValueChanged="OnGlassSliderChanged" />
+                  <TextBlock x:Name="TxtRefractionVal" Grid.Row="1" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="74" />
+
+                  <TextBlock Grid.Row="2" Grid.Column="0" Text="边缘折射灵敏度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldEdgeSens" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" ValueChanged="OnGlassSliderChanged" />
+                  <TextBlock x:Name="TxtEdgeSensVal" Grid.Row="2" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="0.65" />
+
+                  <TextBlock Grid.Row="3" Grid.Column="0" Text="侧边折射增强" VerticalAlignment="Center" />
+                  <Slider x:Name="SldSideBoost" Grid.Row="3" Grid.Column="1" Minimum="0.5" Maximum="2.0" ValueChanged="OnGlassSliderChanged" />
+                  <TextBlock x:Name="TxtSideBoostVal" Grid.Row="3" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="1.15" />
+
+                  <TextBlock Grid.Row="4" Grid.Column="0" Text="拖动果冻物理强度" VerticalAlignment="Center" />
+                  <Slider x:Name="SldPhysics" Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="1.5" ValueChanged="OnGlassSliderChanged" />
+                  <TextBlock x:Name="TxtPhysicsVal" Grid.Row="4" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Text="1.00" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="Card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="SectionTitle" Text="性能与捕获引擎" Margin="0" />
+                <Grid ColumnDefinitions="130,*,130,*" ColumnSpacing="12">
+                  <TextBlock Grid.Column="0" Text="渲染目标帧率" VerticalAlignment="Center" />
+                  <ComboBox x:Name="CmbTargetFps" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnFpsChanged">
+                    <ComboBoxItem Content="30 FPS" />
+                    <ComboBoxItem Content="60 FPS" />
+                    <ComboBoxItem Content="120 FPS" />
+                  </ComboBox>
+                  <TextBlock Grid.Column="2" Text="背景捕获帧率" VerticalAlignment="Center" />
+                  <ComboBox x:Name="CmbCaptureFps" Grid.Column="3" HorizontalAlignment="Stretch" SelectionChanged="OnFpsChanged">
+                    <ComboBoxItem Content="30 FPS" />
+                    <ComboBoxItem Content="60 FPS" />
+                  </ComboBox>
+                </Grid>
+                <ToggleSwitch x:Name="TglDxgi" Content="启用 DXGI 硬件桌面实时复制（推荐，关闭则使用 BitBlt/壁纸）" IsCheckedChanged="OnDxgiChanged" />
+              </StackPanel>
+            </Border>
+
+            <!-- Live Diagnostics Strip -->
+            <Border Classes="Card" Background="#162032">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3">
+                  <TextBlock x:Name="TxtDiagMode" Text="捕获模式：初始化中" FontSize="12" Foreground="#38BDF8" FontWeight="SemiBold" />
+                  <TextBlock x:Name="TxtDiagFps" Text="渲染 -- FPS  |  捕获 -- FPS  |  背景亮度 --" FontSize="11.5" Foreground="#94A3B8" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <TextBlock Text="采样背景色" FontSize="11" Foreground="#94A3B8" VerticalAlignment="Center" />
+                  <Border x:Name="DiagSwatch" Width="28" Height="20" CornerRadius="6" BorderBrush="#66FFFFFF" BorderThickness="1" Background="#203050" />
+                </StackPanel>
+              </Grid>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+    </TabControl>
+
+    <!-- Footer -->
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="2,10,2,0">
+      <TextBlock Text="所有设置会自动保存并实时生效 · 灵感来自 ClassIsland-LiquidGlass" FontSize="11" Foreground="#64748B" VerticalAlignment="Center" />
+      <Button Grid.Column="1" Classes="Primary" Content="完成" Click="OnCloseClick" />
+    </Grid>
+  </Grid>
+</Window>
