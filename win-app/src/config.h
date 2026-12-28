@@ -47,6 +47,7 @@ struct AppConfig {
     int posX = 120;
     int posY = 120;
     float scale = 1.0f;
+    float fontScale = 1.0f;        // 独立字体大小缩放 (0.70..1.60)
 
     WidgetShape shape = WidgetShape::Card;
     ThemeMode themeMode = ThemeMode::Auto;
@@ -102,6 +103,7 @@ struct AppConfig {
         writeInt(L"Window", L"PosX", posX);
         writeInt(L"Window", L"PosY", posY);
         writeFloat(L"Window", L"Scale", scale);
+        writeFloat(L"Window", L"FontScale", fontScale);
         writeInt(L"Visual", L"Shape", (int)shape);
         writeInt(L"Visual", L"ThemeMode", (int)themeMode);
         writeFloat(L"Visual", L"Transparency", transparency);
@@ -159,6 +161,7 @@ struct AppConfig {
         posX = readInt(L"Window", L"PosX", 120);
         posY = readInt(L"Window", L"PosY", 120);
         scale = std::clamp(readFloat(L"Window", L"Scale", 1.0f), 0.65f, 2.0f);
+        fontScale = std::clamp(readFloat(L"Window", L"FontScale", 1.0f), 0.70f, 1.60f);
         shape = (WidgetShape)std::clamp(readInt(L"Visual", L"Shape", 0), 0, 4);
         themeMode = (ThemeMode)std::clamp(readInt(L"Visual", L"ThemeMode", 0), 0, 2);
         transparency = std::clamp(readFloat(L"Visual", L"Transparency", 0.72f), 0.0f, 1.0f);

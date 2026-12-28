@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.1.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.3.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -63,10 +63,11 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.2 (\`iLykHardwareMonitor_v2.2.2.apk\`)
-          - **新增「缩到侧边时显示内容」自定义**：支持选择 实时功耗（默认）/ 下载网速 / 电池温度 / 电量 % / CPU 主频 / GPU 状态 / 内存占用 / 当前时间 / **自定义文字**（最多 12 字）/ 仅色条
-          - **修复 GPU 型号缺失与优化紫光展锐 W527 / Mali 兼容**：新增离屏 EGL14 查询真实 OpenGL 渲染器与厂商（\`hardware\` 页不再空白），扩展 Mali/展锐/kernel GPU sysfs 节点；当非 Root SELinux 拦截频率/负载时，悬浮窗直接显示 GPU 型号或「系统受限」而非含糊的「就绪」
+            --notes "### Windows 端 v2.2.3 (\`LiquidGlassMonitor_Win64_v2.2.3.zip\`)
+          - **修复拖动后文字从黑变灰的 Bug**：将自适应文字与描边颜色从线性灰度插值改为带迟滞阈值的**高对比黑白跳变**，永远只显示锐利的「黑字白边」或「白字黑边」，不再出现灰蒙蒙的字
+          - **新增独立「悬浮窗字体大小」滑块**：支持 \`70% ~ 160%\` 独立调节文字大小，与「悬浮窗整体大小」互不干扰
+          - **美化「监控与自定义」页输入框**：去除刺眼的纯白 3D 输入框，改为与深色面板融为一体的圆角暗色输入框
 
-          ### Windows 端 v2.2.1 (\`LiquidGlassMonitor_Win64_v2.2.1.zip\`)
-          - 侧边「竖向胶囊」形态、刷新率/采样率滑块、滚轮/滚动条修复与窗口自适应排版" \
+          ### Android 端 v2.2.2 (\`iLykHardwareMonitor_v2.2.2.apk\`)
+          - 支持自定义缩到侧边时显示的内容 + 紫光展锐 W527 / Mali GPU 型号识别优化" \
             --latest

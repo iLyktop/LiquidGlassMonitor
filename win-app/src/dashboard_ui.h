@@ -188,6 +188,7 @@ private:
     HWND hEditUnit_ = nullptr;
     HWND hEditCmd_ = nullptr;
     HFONT uiFont_ = nullptr;
+    HBRUSH editBgBrush_ = nullptr;
     RECT lastEditNameRc_{};
     RECT lastEditUnitRc_{};
     RECT lastEditCmdRc_{};
@@ -285,10 +286,14 @@ private:
         mk(11.0f, DWRITE_FONT_WEIGHT_NORMAL, &fSmall_);
         mk(12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, &fCenter_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-        hEditName_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 100, 24, hwnd_, nullptr, nullptr, nullptr);
-        hEditUnit_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 70, 24, hwnd_, nullptr, nullptr, nullptr);
-        hEditCmd_  = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 300, 24, hwnd_, nullptr, nullptr, nullptr);
+        editBgBrush_ = CreateSolidBrush(RGB(18, 25, 42));
+        hEditName_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 100, 22, hwnd_, nullptr, nullptr, nullptr);
+        hEditUnit_ = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 70, 22, hwnd_, nullptr, nullptr, nullptr);
+        hEditCmd_  = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 300, 22, hwnd_, nullptr, nullptr, nullptr);
         RebuildEditFont();
+        SendMessageW(hEditName_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(4, 4));
+        SendMessageW(hEditUnit_, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(4, 4));
+        SendMessageW(hEditCmd_,  EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(4, 4));
         SendMessageW(hEditName_, EM_SETCUEBANNER, FALSE, (LPARAM)L"名称 如: 显卡温度");
         SendMessageW(hEditUnit_, EM_SETCUEBANNER, FALSE, (LPARAM)L"单位 如: °C");
         SendMessageW(hEditCmd_,  EM_SETCUEBANNER, FALSE, (LPARAM)L"CMD/PowerShell 命令 如: nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader");
@@ -715,16 +720,18 @@ private:
         DrawSliderRow(x + 16, y + 74, w - 32, L"硬件数据采样间隔", vSample, (float)(cfg_->sampleIntervalMs - 200) / 2800.0f, 5);
         y += 134.0f;
 
-        // 3. Visual sliders card
-        DrawCard(x, y, w, 138.0f, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
-        wchar_t v1[32], v2[32], v3[32];
+        // 3. Visual sliders card (Scale + Font Scale + Transparency + Refraction)
+        DrawCard(x, y, w, 180.0f, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        wchar_t v1[32], vFont[32], v2[32], v3[32];
         swprintf_s(v1, L"%d%%", (int)std::round(cfg_->scale * 100));
+        swprintf_s(vFont, L"%d%%", (int)std::round(cfg_->fontScale * 100));
         swprintf_s(v2, L"%d%%", (int)std::round(cfg_->transparency * 100));
         swprintf_s(v3, L"%.0f", cfg_->refraction);
-        DrawSliderRow(x + 16, y + 10, w - 32, L"悬浮窗缩放比例", v1, (cfg_->scale - 0.65f) / 1.35f, 1);
-        DrawSliderRow(x + 16, y + 52, w - 32, L"液态玻璃通透度", v2, cfg_->transparency, 2);
-        DrawSliderRow(x + 16, y + 94, w - 32, L"边缘折射强度", v3, cfg_->refraction / 120.0f, 3);
-        y += 150.0f;
+        DrawSliderRow(x + 16, y + 10,  w - 32, L"悬浮窗整体大小", v1,    (cfg_->scale - 0.65f) / 1.35f, 1);
+        DrawSliderRow(x + 16, y + 52,  w - 32, L"悬浮窗字体大小", vFont, (cfg_->fontScale - 0.70f) / 0.90f, 6);
+        DrawSliderRow(x + 16, y + 94,  w - 32, L"液态玻璃通透度", v2,    cfg_->transparency, 2);
+        DrawSliderRow(x + 16, y + 136, w - 32, L"边缘折射强度",   v3,    cfg_->refraction / 120.0f, 3);
+        y += 192.0f;
 
         // 4. Theme & Text Outline card
         DrawCard(x, y, w, 130.0f, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
@@ -826,10 +833,17 @@ private:
             }
         }
 
-        // Position native EDIT controls in physical pixels scaled cleanly from DIPs
-        PlaceEditDip(hEditName_, lastEditNameRc_, x + 16, y + 184, 145, 26, viewH);
-        PlaceEditDip(hEditUnit_, lastEditUnitRc_, x + 172, y + 184, 84, 26, viewH);
-        PlaceEditDip(hEditCmd_,  lastEditCmdRc_,  x + 16, y + 222, w - 32, 26, viewH);
+        // Draw sleek dark rounded frames matching the dashboard theme around native EDIT inputs
+        D2D1_COLOR_F inpBg = D2D1::ColorF(0.071f, 0.098f, 0.165f, 1.0f); // RGB(18, 25, 42)
+        D2D1_COLOR_F inpBd = D2D1::ColorF(0.24f, 0.34f, 0.50f, 0.85f);
+        DrawCard(x + 16,  y + 183, 145,    28, inpBg, inpBd, 7.0f);
+        DrawCard(x + 172, y + 183, 84,     28, inpBg, inpBd, 7.0f);
+        DrawCard(x + 16,  y + 221, w - 32, 28, inpBg, inpBd, 7.0f);
+
+        // Position borderless dark native EDIT controls snugly inside rounded frames
+        PlaceEditDip(hEditName_, lastEditNameRc_, x + 22,  y + 187, 133,    20, viewH);
+        PlaceEditDip(hEditUnit_, lastEditUnitRc_, x + 178, y + 187, 72,     20, viewH);
+        PlaceEditDip(hEditCmd_,  lastEditCmdRc_,  x + 22,  y + 225, w - 44, 20, viewH);
 
         D2D1_RECT_F addR = D2D1::RectF(x + 270, y + 183, x + 390, y + 211);
         DrawCard(addR.left, addR.top, 120, 28, D2D1::ColorF(0.22f, 0.62f, 1.0f, 0.85f), D2D1::ColorF(0.45f, 0.82f, 1.0f, 0.9f), 8.0f);
@@ -851,6 +865,7 @@ private:
                 if (s.sliderId == 1) cfg_->scale = 0.65f + t * 1.35f;
                 else if (s.sliderId == 2) cfg_->transparency = t;
                 else if (s.sliderId == 3) cfg_->refraction = t * 120.0f;
+                else if (s.sliderId == 6) cfg_->fontScale = 0.70f + t * 0.90f;
                 else if (s.sliderId == 4) {
                     static constexpr int kFpsStops[8] = { 15, 30, 45, 60, 90, 120, 144, 0 };
                     int idx = std::clamp((int)std::round(t * 7.0f), 0, 7);
@@ -1139,12 +1154,20 @@ private:
                     if (self->onExit_) self->onExit_();
                     return 0;
                 }
+            case WM_CTLCOLOREDIT: {
+                HDC hdc = (HDC)wp;
+                SetTextColor(hdc, RGB(238, 244, 255));
+                SetBkColor(hdc, RGB(18, 25, 42));
+                if (self->editBgBrush_) return (LRESULT)self->editBgBrush_;
+                break;
+            }
             case WM_DESTROY:
                 SafeRelease(self->rt_);
                 SafeRelease(self->fH1_); SafeRelease(self->fH2_); SafeRelease(self->fBody_);
                 SafeRelease(self->fBold_); SafeRelease(self->fSmall_); SafeRelease(self->fCenter_);
                 SafeRelease(self->dwrite_); SafeRelease(self->d2dFactory_);
                 if (self->uiFont_) { DeleteObject(self->uiFont_); self->uiFont_ = nullptr; }
+                if (self->editBgBrush_) { DeleteObject(self->editBgBrush_); self->editBgBrush_ = nullptr; }
                 self->hwnd_ = nullptr;
                 return 0;
         }

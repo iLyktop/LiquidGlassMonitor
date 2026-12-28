@@ -321,12 +321,22 @@ public:
         float gx = (width_ - glassW) * 0.5f;
         float gy = (height_ - glassH) * 0.5f;
 
-        // High-contrast adaptive ink + opposite outline halo (黑字包白边 / 白字包黑边)
-        D2D1_COLOR_F inkPrimary = LerpColor(D2D1::ColorF(0.05f, 0.07f, 0.12f, 1.0f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), smoothDark_);
-        D2D1_COLOR_F inkSecondary = LerpColor(D2D1::ColorF(0.16f, 0.20f, 0.28f, 0.92f), D2D1::ColorF(0.88f, 0.92f, 1.0f, 0.92f), smoothDark_);
-        D2D1_COLOR_F outlineCol = LerpColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.88f), D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.85f), smoothDark_);
-        D2D1_COLOR_F trackColor = LerpColor(D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.20f), smoothDark_);
-        D2D1_COLOR_F divColor = LerpColor(D2D1::ColorF(0.08f, 0.12f, 0.20f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f), smoothDark_);
+        EnsureTextFormats(cfg.fontScale);
+
+        // Crisp high-contrast ink with hysteresis (NEVER produces flat grey text on mid-tone backgrounds!)
+        if (cfg.themeMode == ThemeMode::DarkBg) {
+            inkIsLight_ = true;
+        } else if (cfg.themeMode == ThemeMode::LightBg) {
+            inkIsLight_ = false;
+        } else {
+            if (inkIsLight_ && smoothDark_ < 0.42f) inkIsLight_ = false;
+            else if (!inkIsLight_ && smoothDark_ > 0.58f) inkIsLight_ = true;
+        }
+        D2D1_COLOR_F inkPrimary   = inkIsLight_ ? D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f)    : D2D1::ColorF(0.04f, 0.06f, 0.11f, 1.0f);
+        D2D1_COLOR_F inkSecondary = inkIsLight_ ? D2D1::ColorF(0.90f, 0.94f, 1.0f, 0.96f) : D2D1::ColorF(0.12f, 0.16f, 0.24f, 0.96f);
+        D2D1_COLOR_F outlineCol   = inkIsLight_ ? D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.88f)   : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.90f);
+        D2D1_COLOR_F trackColor   = LerpColor(D2D1::ColorF(0.06f, 0.10f, 0.18f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.20f), smoothDark_);
+        D2D1_COLOR_F divColor     = LerpColor(D2D1::ColorF(0.08f, 0.12f, 0.20f, 0.16f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.22f), smoothDark_);
 
         outlineEnabled_ = cfg.textOutline;
         outlineBrushCol_ = outlineCol;
@@ -396,6 +406,8 @@ private:
     DesktopCapture capture_;
     float smoothDark_ = 1.0f;
     bool firstFrame_ = true;
+    bool inkIsLight_ = true;
+    float lastFontScale_ = -1.0f;
     bool outlineEnabled_ = true;
     D2D1_COLOR_F outlineBrushCol_ = D2D1::ColorF(0, 0, 0, 0.85f);
 
@@ -481,10 +493,18 @@ private:
         d2dCtx_->DrawTextW(txt.c_str(), (UINT32)txt.size(), fmt, rect, fgBrush);
     }
 
-    void CreateTextFormats() {
+    void EnsureTextFormats(float fontScale) {
+        float fs = std::clamp(fontScale, 0.70f, 1.60f);
+        if (std::fabs(fs - lastFontScale_) < 0.005f && fmtLabel_) return;
+        SafeRelease(fmtTitle_); SafeRelease(fmtLabel_); SafeRelease(fmtValue_); SafeRelease(fmtBig_); SafeRelease(fmtTiny_);
+        CreateTextFormats(fs);
+    }
+
+    void CreateTextFormats(float fs = 1.0f) {
+        lastFontScale_ = fs;
         auto makeFmt = [&](float size, DWRITE_FONT_WEIGHT w, IDWriteTextFormat** out, DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
             dwrite_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, w, DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL, size, L"zh-CN", out);
+                DWRITE_FONT_STRETCH_NORMAL, size * fs, L"zh-CN", out);
             if (*out) {
                 (*out)->SetTextAlignment(align);
                 (*out)->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
