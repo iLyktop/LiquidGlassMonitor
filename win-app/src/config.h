@@ -61,6 +61,7 @@ struct AppConfig {
     bool lockPosition = false;     // 右键锁定位置（禁止拖动）
     bool prankRandomJump = false;  // 恶搞：点击随机闪现位置（默认关闭）
     bool prankMegaGrow = false;    // 恶搞：连击5次变巨无霸展示2秒（默认关闭）
+    bool prankUseCard = false;     // 恶搞：变巨无霸时采用圆角卡片展示（默认关闭）
     bool clickThrough = false;
     bool closeToTray = true;       // 关闭主窗口时隐藏到任务栏托盘
     bool autoStart = false;
@@ -123,6 +124,7 @@ struct AppConfig {
         writeInt(L"Behavior", L"OrbMetricIndex", orbMetricIndex);
         writeInt(L"Prank", L"RandomJump", prankRandomJump ? 1 : 0);
         writeInt(L"Prank", L"MegaGrow", prankMegaGrow ? 1 : 0);
+        writeInt(L"Prank", L"UseCard", prankUseCard ? 1 : 0);
         writeInt(L"Performance", L"RenderFps", renderFps);
         writeInt(L"Performance", L"SampleIntervalMs", sampleIntervalMs);
 
@@ -185,6 +187,7 @@ struct AppConfig {
         orbMetricIndex = std::clamp(readInt(L"Behavior", L"OrbMetricIndex", 0), 0, 3);
         prankRandomJump = readInt(L"Prank", L"RandomJump", 0) != 0;
         prankMegaGrow = readInt(L"Prank", L"MegaGrow", 0) != 0;
+        prankUseCard = readInt(L"Prank", L"UseCard", 0) != 0;
         renderFps = std::clamp(readInt(L"Performance", L"RenderFps", 0), 0, 144);
         sampleIntervalMs = std::clamp(readInt(L"Performance", L"SampleIntervalMs", 900), 200, 3000);
 

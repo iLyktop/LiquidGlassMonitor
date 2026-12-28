@@ -91,6 +91,7 @@ struct AppState {
     float prankSavedScale = 1.0f;
     float prankSavedAnchorX = 120.0f;
     float prankSavedAnchorY = 120.0f;
+    WidgetShape prankSavedShape = WidgetShape::Card;
     std::mt19937 rng{ (unsigned int)(GetTickCount64() ^ 0x5F3759DFu) };
 
     float mouseLocalX = 0.0f;
@@ -194,11 +195,16 @@ struct AppState {
         prankSavedScale = cfg.scale;
         prankSavedAnchorX = anchorX;
         prankSavedAnchorY = anchorY;
+        prankSavedShape = cfg.shape;
 
         dragging = false;
         resizing = false;
         clickPending = false;
         ReleaseCapture();
+
+        if (cfg.prankUseCard) {
+            cfg.shape = WidgetShape::Card;
+        }
 
         auto snap = metrics.GetSnapshot();
         AppConfig baseCfg = cfg;
@@ -237,6 +243,7 @@ struct AppState {
         if (GetTickCount64() < prankMegaEndTick) return;
         prankMegaActive = false;
         cfg.scale = prankSavedScale;
+        cfg.shape = prankSavedShape;
         anchorX = prankSavedAnchorX;
         anchorY = prankSavedAnchorY;
         if (cfg.clampToScreen) ClampAnchorToWorkArea();

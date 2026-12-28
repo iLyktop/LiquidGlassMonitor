@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.7.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.8.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -71,13 +71,10 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.2.7 (\`LiquidGlassMonitor_Win64_v2.2.7.zip\`)
-          - **右键菜单新增**：
-            - **「锁定位置」**：锁定后禁止拖动（仍可右键随时解锁）
-            - **「禁止拖出屏幕边缘」**：快速一键开关，防止手滑拖进边缘出不来
-          - **设置面板新增「恶搞模式」卡片（全部默认关闭）**：
-            - **点击随机闪现位置**：左键点击悬浮窗后在屏幕工作区内随机瞬移（每拖动 1 秒算点击 1 次）
-            - **连击 5 次变巨无霸（2 秒自动复原）**：累计点击/每拖动 1 秒满 5 次后突然暴涨顶住屏幕上下或左右边缘，展示 2 秒后自动缩回原位
+            --notes "### Windows 端 v2.2.8 (\`LiquidGlassMonitor_Win64_v2.2.8.zip\`)
+          - **恶搞模式新增可选开关：「巨无霸时改用方形卡片展示」**（默认关闭，配置项 \`[Prank] UseCard\`）：
+            - 触发连击 5 次变巨无霸的 2 秒内临时切换为**圆角卡片**形态，内容更大更炸裂，2 秒后自动复原为原来的形态、大小与位置
+          - 完整包含 \`v2.2.7\` 右键菜单「锁定位置 / 禁止拖出屏幕边缘」与恶搞闪现/巨无霸功能
 
           ### Android 端 v2.2.6 (\`iLykHardwareMonitor_v2.2.6.apk\`)
           - 全新「硬件工具箱」Logo + 深色液态毛玻璃悬浮底部栏 + 固定签名可覆盖安装" \

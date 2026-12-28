@@ -159,6 +159,7 @@ private:
         ACT_TOGGLE_LOCK,
         ACT_TOGGLE_PRANK_JUMP,
         ACT_TOGGLE_PRANK_MEGA,
+        ACT_TOGGLE_PRANK_CARD,
         ACT_TOGGLE_MOD,
         ACT_ADD_CUSTOM,
         ACT_DEL_CUSTOM,
@@ -784,7 +785,7 @@ private:
         y += behH + 14.0f;
 
         // 6. Prank Mode card (ALL default OFF!)
-        float prankH = 128.0f;
+        float prankH = 168.0f;
         DrawCard(x, y, w, prankH, D2D1::ColorF(0.145f, 0.105f, 0.165f), D2D1::ColorF(0.95f, 0.45f, 0.72f, 0.35f), 14.0f);
         ID2D1SolidColorBrush* bPrank = nullptr;
         rt_->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.56f, 0.80f), &bPrank);
@@ -798,6 +799,10 @@ private:
             L"连击 5 次变巨无霸（2 秒自动复原）",
             L"连续点击/每拖动 1 秒满 5 次后突然暴涨顶住屏幕边缘，展示 2 秒后缩回原位",
             cfg_->prankMegaGrow, ACT_TOGGLE_PRANK_MEGA);
+        DrawToggleRow(x + 16, y + 118, w - 32,
+            L"巨无霸时改用方形卡片展示",
+            L"恶搞暴涨的 2 秒内临时切换为「圆角卡片」形态，信息更全、反差更炸裂",
+            cfg_->prankUseCard, ACT_TOGGLE_PRANK_CARD);
         y += prankH + 16.0f;
 
         return y;
@@ -1003,6 +1008,10 @@ private:
             case ACT_TOGGLE_PRANK_MEGA:
                 cfg_->prankMegaGrow = !cfg_->prankMegaGrow;
                 ShowToast(cfg_->prankMegaGrow ? L"已开启恶搞：连击 5 次变巨无霸！" : L"已关闭连击 5 次变巨无霸");
+                break;
+            case ACT_TOGGLE_PRANK_CARD:
+                cfg_->prankUseCard = !cfg_->prankUseCard;
+                ShowToast(cfg_->prankUseCard ? L"巨无霸时将临时切换为方形卡片！" : L"巨无霸时保持当前悬浮窗形态");
                 break;
             case ACT_TOGGLE_MOD:
                 switch (param) {
