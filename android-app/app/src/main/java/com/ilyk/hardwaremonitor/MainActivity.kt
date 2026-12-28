@@ -129,7 +129,7 @@ class MainActivity : ComponentActivity() {
         val hasPerm by hasOverlayPermState
 
         // Background native hardware diagnostics polling (no WebView!)
-        LaunchedEffect(selectedTab) {
+        LaunchedEffect(selectedTab, overlayCfg.refreshMs) {
             if (cachedDeviceInfo == null) {
                 cachedDeviceInfo = withContext(Dispatchers.IO) { DeviceHardwareReader.read(this@MainActivity) }
             }
@@ -143,7 +143,12 @@ class MainActivity : ComponentActivity() {
                     }
                     if (jsonObj != null) diagJson = jsonObj
                 }
-                delay(if (selectedTab == 0) 1500L else 3500L)
+                val intervalMs = if (selectedTab == 0) {
+                    overlayCfg.refreshMs.coerceIn(200, 5000).toLong()
+                } else {
+                    overlayCfg.refreshMs.coerceIn(1000, 5000).toLong()
+                }
+                delay(intervalMs)
             }
         }
 

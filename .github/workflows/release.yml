@@ -53,7 +53,7 @@ jobs:
             -alias ilyk -storepass ilyk2026 -keypass ilyk2026 \
             -dname "CN=iLyk, OU=Mobile, O=LiquidGlass, L=Tokyo, C=JP"
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.2.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.4.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -63,11 +63,12 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.2.3 (\`LiquidGlassMonitor_Win64_v2.2.3.zip\`)
-          - **修复拖动后文字从黑变灰的 Bug**：将自适应文字与描边颜色从线性灰度插值改为带迟滞阈值的**高对比黑白跳变**，永远只显示锐利的「黑字白边」或「白字黑边」，不再出现灰蒙蒙的字
-          - **新增独立「悬浮窗字体大小」滑块**：支持 \`70% ~ 160%\` 独立调节文字大小，与「悬浮窗整体大小」互不干扰
-          - **美化「监控与自定义」页输入框**：去除刺眼的纯白 3D 输入框，改为与深色面板融为一体的圆角暗色输入框
+            --notes "### Android 端 v2.2.4 (\`iLykHardwareMonitor_v2.2.4.apk\`)
+          - **新增自由采样频率调节**：将原来的 3 档固定选项升级为 \`200 ms ~ 5000 ms\`（\`0.2 Hz ~ 5.0 Hz\`，50 ms 步进）连续滑块，实时显示 Hz 与毫秒数
+          - **新增 5 档快捷预设**：\`极速 0.2s\` / \`流畅 0.5s\` / \`标准 1s\` / \`省电 2s\` / \`超省电 5s\`，支持横向滑动
+          - **主界面同步联动**：概览页刷新频率与悬浮窗采样频率联动（其他硬件页自动限制在 ≥1s 防止卡顿）
 
-          ### Android 端 v2.2.2 (\`iLykHardwareMonitor_v2.2.2.apk\`)
-          - 支持自定义缩到侧边时显示的内容 + 紫光展锐 W527 / Mali GPU 型号识别优化" \
+          ### Windows 端 v2.2.3 (\`LiquidGlassMonitor_Win64_v2.2.3.zip\`)
+          - 竖向胶囊已内置 8 方向反色包边（黑字包白边 / 白字包黑边）并修复拖动变灰 Bug
+          - 独立「悬浮窗字体大小」滑块 + 深色圆角自定义输入框" \
             --latest

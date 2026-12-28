@@ -259,10 +259,30 @@ fun OverlayCustomizerScreen(
                 }
 
                 Spacer(Modifier.height(6.dp))
-                Text("数据刷新频率", color = GlassPalette.TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(500 to "极速 0.5s", 1000 to "标准 1s", 2000 to "省电 2s").forEach { (ms, label) ->
+                val hzText = String.format(java.util.Locale.US, "%.1f Hz", 1000f / config.refreshMs.coerceAtLeast(100))
+                LabeledSlider(
+                    title = "数据采样频率（悬浮窗 & 主界面）",
+                    valueText = "${config.refreshMs} ms · $hzText",
+                    value = config.refreshMs.toFloat().coerceIn(200f, 5000f),
+                    range = 200f..5000f,
+                    accent = accent
+                ) { raw ->
+                    val snapped = ((raw / 50f).roundToInt() * 50).coerceIn(200, 5000)
+                    onConfigChange(config.copy(refreshMs = snapped))
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        200 to "极速 0.2s",
+                        500 to "流畅 0.5s",
+                        1000 to "标准 1s",
+                        2000 to "省电 2s",
+                        5000 to "超省电 5s"
+                    ).forEach { (ms, label) ->
                         FilterChip(
                             selected = config.refreshMs == ms,
                             onClick = { onConfigChange(config.copy(refreshMs = ms)) },
@@ -270,6 +290,12 @@ fun OverlayCustomizerScreen(
                         )
                     }
                 }
+                Text(
+                    "注：频率越高数据越实时，耗电与 CPU 占用会略增；推荐日常使用 500–1000 ms。",
+                    color = GlassPalette.TextMuted,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp
+                )
 
                 Spacer(Modifier.height(8.dp))
                 MetricSwitchRow("拖到屏幕左右边缘自动贴边隐藏", config.autoEdgeHide) {

@@ -83,7 +83,7 @@ data class OverlayConfig(
                 scalePct = sp.getInt("scalePct", 100).coerceIn(70, 150),
                 alphaPct = sp.getInt("alphaPct", 62).coerceIn(22, 100),
                 cornerRadiusDp = sp.getInt("cornerRadiusDp", 20).coerceIn(6, 28),
-                refreshMs = sp.getInt("refreshMs", 1000).coerceIn(500, 3000),
+                refreshMs = sp.getInt("refreshMs", 1000).coerceIn(200, 5000),
                 autoEdgeHide = sp.getBoolean("autoEdgeHide", true),
                 touchThrough = sp.getBoolean("touchThrough", false),
                 showSparkline = sp.getBoolean("showSparkline", true),
@@ -113,7 +113,7 @@ data class OverlayConfig(
                 .putInt("scalePct", cfg.scalePct.coerceIn(70, 150))
                 .putInt("alphaPct", cfg.alphaPct.coerceIn(22, 100))
                 .putInt("cornerRadiusDp", cfg.cornerRadiusDp.coerceIn(6, 28))
-                .putInt("refreshMs", cfg.refreshMs.coerceIn(500, 3000))
+                .putInt("refreshMs", cfg.refreshMs.coerceIn(200, 5000))
                 .putBoolean("autoEdgeHide", cfg.autoEdgeHide)
                 .putBoolean("touchThrough", cfg.touchThrough)
                 .putBoolean("showSparkline", cfg.showSparkline)

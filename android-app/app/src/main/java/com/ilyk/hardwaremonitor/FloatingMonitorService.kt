@@ -263,7 +263,7 @@ class FloatingMonitorService : Service() {
         override fun run() {
             if (!isRunning) return
             refreshMetrics()
-            handler.postDelayed(this, cfg.refreshMs.toLong())
+            handler.postDelayed(this, cfg.refreshMs.coerceIn(200, 5000).toLong())
         }
     }
 
