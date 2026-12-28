@@ -20,6 +20,7 @@ import android.graphics.PixelFormat
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.TrafficStats
 import android.os.Build
 import android.os.Handler
@@ -579,6 +580,9 @@ class FloatingMonitorService : Service() {
     private fun computeFlags(): Int {
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         if (cfg.touchThrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cfg.glassBlurEnabled && cfg.glassBlurRadiusPx > 0) {
+            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        }
         return flags
     }
 
@@ -591,6 +595,10 @@ class FloatingMonitorService : Service() {
         val pal = resolvePalette()
         val sc = cfg.scalePct / 100f
         layoutParams.flags = computeFlags()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val blurOk = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
+            layoutParams.blurBehindRadius = if (cfg.glassBlurEnabled && blurOk) cfg.glassBlurRadiusPx.coerceIn(0, 120) else 0
+        }
 
         val radiusPx = when (cfg.style) {
             OverlayStyle.NEON_PILL -> dpF(26f)
@@ -598,15 +606,40 @@ class FloatingMonitorService : Service() {
             else -> dpF(cfg.cornerRadiusDp.toFloat())
         }
 
-        val cardBg = GradientDrawable(
+        val baseGlass = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(pal.bgTop, pal.bgBottom)
         ).apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
-            setStroke(dp(1.1f).coerceAtLeast(1), pal.borderColor)
         }
-        mainCard.background = cardBg
+        val specularSheen = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(
+                Color.argb(if (cfg.theme == OverlayTheme.FROSTED_LIGHT) 110 else 64, 255, 255, 255),
+                Color.argb(8, 255, 255, 255),
+                Color.argb(if (cfg.theme == OverlayTheme.FROSTED_LIGHT) 40 else 24, 160, 220, 255)
+            )
+        ).apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+        }
+        val rimHighlight = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusPx
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(1.25f).coerceAtLeast(1), Color.argb(150, 255, 255, 255))
+        }
+        val accentRim = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = (radiusPx - dpF(1f)).coerceAtLeast(0f)
+            setColor(Color.TRANSPARENT)
+            setStroke(dp(0.8f).coerceAtLeast(1), pal.borderColor)
+        }
+        val inset = dp(1f)
+        mainCard.background = LayerDrawable(arrayOf(baseGlass, specularSheen, rimHighlight, accentRim)).apply {
+            setLayerInset(3, inset, inset, inset, inset)
+        }
 
         // Rebuild body content cleanly for current style
         cardBody.removeAllViews()
@@ -884,7 +917,7 @@ class FloatingMonitorService : Service() {
                     downRawX = event.rawX
                     downRawY = event.rawY
                     moved = false
-                    mainCard.animate().scaleX(1.03f).scaleY(0.97f).setDuration(100).start()
+                    mainCard.animate().scaleX(1.06f).scaleY(0.94f).setDuration(90).start()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -899,7 +932,7 @@ class FloatingMonitorService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    mainCard.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(1.6f)).setDuration(220).start()
+                    mainCard.animate().scaleX(1f).scaleY(1f).setInterpolator(OvershootInterpolator(2.2f)).setDuration(260).start()
                     if (!moved) {
                         if (cfg.style == OverlayStyle.MINI_ORB) {
                             cfg = cfg.copy(orbMetricIndex = (cfg.orbMetricIndex + 1) % 5)

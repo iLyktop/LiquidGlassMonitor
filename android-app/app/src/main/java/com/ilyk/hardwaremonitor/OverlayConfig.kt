@@ -45,7 +45,9 @@ data class OverlayConfig(
     val showGpu: Boolean = true,
     val showRam: Boolean = false,
     val showClock: Boolean = false,
-    val orbMetricIndex: Int = 0
+    val orbMetricIndex: Int = 0,
+    val glassBlurEnabled: Boolean = true,
+    val glassBlurRadiusPx: Int = 48
 ) {
     companion object {
         const val PREFS_NAME = "ilyk_overlay_prefs_v2"
@@ -64,8 +66,8 @@ data class OverlayConfig(
                 widthDp = sp.getInt("widthDp", 210).coerceIn(132, 360),
                 heightDp = sp.getInt("heightDp", 0).let { if (it <= 0) 0 else it.coerceIn(72, 360) },
                 scalePct = sp.getInt("scalePct", 100).coerceIn(70, 150),
-                alphaPct = sp.getInt("alphaPct", 82).coerceIn(30, 100),
-                cornerRadiusDp = sp.getInt("cornerRadiusDp", 18).coerceIn(6, 28),
+                alphaPct = sp.getInt("alphaPct", 62).coerceIn(22, 100),
+                cornerRadiusDp = sp.getInt("cornerRadiusDp", 20).coerceIn(6, 28),
                 refreshMs = sp.getInt("refreshMs", 1000).coerceIn(500, 3000),
                 autoEdgeHide = sp.getBoolean("autoEdgeHide", true),
                 touchThrough = sp.getBoolean("touchThrough", false),
@@ -77,7 +79,9 @@ data class OverlayConfig(
                 showGpu = sp.getBoolean("showGpu", true),
                 showRam = sp.getBoolean("showRam", false),
                 showClock = sp.getBoolean("showClock", false),
-                orbMetricIndex = sp.getInt("orbMetricIndex", 0).coerceIn(0, 5)
+                orbMetricIndex = sp.getInt("orbMetricIndex", 0).coerceIn(0, 5),
+                glassBlurEnabled = sp.getBoolean("glassBlurEnabled", true),
+                glassBlurRadiusPx = sp.getInt("glassBlurRadiusPx", 48).coerceIn(0, 120)
             )
         }
 
@@ -90,7 +94,7 @@ data class OverlayConfig(
                 .putInt("widthDp", cfg.widthDp.coerceIn(132, 360))
                 .putInt("heightDp", if (cfg.heightDp <= 0) 0 else cfg.heightDp.coerceIn(72, 360))
                 .putInt("scalePct", cfg.scalePct.coerceIn(70, 150))
-                .putInt("alphaPct", cfg.alphaPct.coerceIn(30, 100))
+                .putInt("alphaPct", cfg.alphaPct.coerceIn(22, 100))
                 .putInt("cornerRadiusDp", cfg.cornerRadiusDp.coerceIn(6, 28))
                 .putInt("refreshMs", cfg.refreshMs.coerceIn(500, 3000))
                 .putBoolean("autoEdgeHide", cfg.autoEdgeHide)
@@ -104,6 +108,8 @@ data class OverlayConfig(
                 .putBoolean("showRam", cfg.showRam)
                 .putBoolean("showClock", cfg.showClock)
                 .putInt("orbMetricIndex", cfg.orbMetricIndex)
+                .putBoolean("glassBlurEnabled", cfg.glassBlurEnabled)
+                .putInt("glassBlurRadiusPx", cfg.glassBlurRadiusPx.coerceIn(0, 120))
                 .apply()
         }
     }

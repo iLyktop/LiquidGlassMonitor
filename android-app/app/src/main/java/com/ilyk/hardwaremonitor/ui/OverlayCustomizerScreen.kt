@@ -231,7 +231,7 @@ fun OverlayCustomizerScreen(
             GlassCard {
                 SectionHeader("尺寸 · 透明度 · 交互行为", GlassPalette.Amber)
 
-                LabeledSlider("背景不透明度", "${config.alphaPct}%", config.alphaPct.toFloat(), 30f..100f, accent) {
+                LabeledSlider("背景不透明度", "${config.alphaPct}%", config.alphaPct.toFloat(), 22f..100f, accent) {
                     onConfigChange(config.copy(alphaPct = it.roundToInt()))
                 }
                 LabeledSlider("字体与元素缩放", "${config.scalePct}%", config.scalePct.toFloat(), 70f..150f, accent) {
@@ -239,6 +239,22 @@ fun OverlayCustomizerScreen(
                 }
                 LabeledSlider("圆角柔和度", "${config.cornerRadiusDp} dp", config.cornerRadiusDp.toFloat(), 6f..28f, accent) {
                     onConfigChange(config.copy(cornerRadiusDp = it.roundToInt()))
+                }
+
+                Spacer(Modifier.height(6.dp))
+                MetricSwitchRow("液态玻璃实时模糊（Android 12+ 测试）", config.glassBlurEnabled) {
+                    onConfigChange(config.copy(glassBlurEnabled = it))
+                }
+                if (config.glassBlurEnabled) {
+                    LabeledSlider("玻璃实时模糊半径", "${config.glassBlurRadiusPx} px", config.glassBlurRadiusPx.toFloat(), 0f..120f, accent) {
+                        onConfigChange(config.copy(glassBlurRadiusPx = it.roundToInt()))
+                    }
+                    Text(
+                        "注：无需录屏权限，使用系统 SurfaceFlinger 实时模糊 + 液态高光边缘与果冻回弹（具体模糊效果取决于手机系统/ROM 是否开启窗口跨层模糊）",
+                        color = GlassPalette.TextMuted,
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp
+                    )
                 }
 
                 Spacer(Modifier.height(6.dp))

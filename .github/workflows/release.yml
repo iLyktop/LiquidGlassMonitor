@@ -1,4 +1,4 @@
-name: Build and Release v2.1
+name: Build and Release v2.2
 
 on:
   push:
@@ -53,7 +53,7 @@ jobs:
             -alias ilyk -storepass ilyk2026 -keypass ilyk2026 \
             -dname "CN=iLyk, OU=Mobile, O=LiquidGlass, L=Tokyo, C=JP"
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.0.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.0.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -63,14 +63,14 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.1.0 (\`LiquidGlassMonitor_Win64_v2.1.0.zip\`)
-          - **默认保留 \`v2.1\` 满血丝滑手感**：\`Present(1, 0)\` 跟随屏幕刷新率 + 静态桌面不回退 GDI \`BitBlt\`
-          - **新增「性能调节」滑块（悬浮窗定制页）**：
-            - 悬浮窗渲染刷新率：\`15 / 30 / 45 / 60 / 90 / 120 / 144 FPS / 跟随屏幕 (默认)\`
-            - 硬件数据采样间隔：\`200 ms ~ 3000 ms\`（默认 \`900 ms\`，实时生效）
-          - **新增个人链接入口**：左侧栏底部可一键打开 [www.iLyk.top](https://www.iLyk.top) 与 [GitHub · iLyktop](https://github.com/iLyktop)
-          - **细节优化**：自动优先绑定直连显示器的核显适配器（Optimus 混合显卡更省电）、控制面板开启灰度文字抗锯齿
+            --notes "### Android 端 v2.2.0 (\`iLykHardwareMonitor_v2.2.0.apk\`)
+          - **正式合入液态玻璃实时模糊悬浮窗**：Android 12+ 原生 SurfaceFlinger \`FLAG_BLUR_BEHIND\` 实时背景模糊（无需录屏权限），可自定义开关与模糊半径（\`0–120 px\`），不透明度下限放宽至 \`22%\`
+          - **视觉与手感升级**：多层镜面高光反光渐变 + 亮白边缘描边 + 更 Q 弹果冻触控回弹
+          - **个人链接入口**：「概览」页底部一键直达 [www.iLyk.top](https://www.iLyk.top) 与 GitHub 仓库
+          - 100% 纯原生 Kotlin + Jetpack Compose + Material 3（零 WebView）
 
-          ### Android 端 (\`iLykHardwareMonitor_v2.0.apk\`)
-          - 100% 纯原生 Kotlin + Jetpack Compose + Material 3（零 WebView）" \
+          ### Windows 端 v2.1.0 (\`LiquidGlassMonitor_Win64_v2.1.0.zip\`)
+          - 保持 \`v2.1\` 满血丝滑手感（\`Present(1, 0)\` 默认跟随屏幕刷新率）
+          - 「性能调节」滑块：刷新率（\`15~144 FPS / 跟随屏幕\`）与数据采样间隔（\`200~3000 ms\`）
+          - 侧边栏底部一键直达 [www.iLyk.top](https://www.iLyk.top) 与 [GitHub · iLyktop](https://github.com/iLyktop)" \
             --latest
