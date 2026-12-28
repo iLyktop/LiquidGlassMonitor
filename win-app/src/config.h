@@ -15,10 +15,11 @@
 #include <cstdio>
 
 enum class WidgetShape : int {
-    Card = 0,     // 圆角卡片
-    Capsule = 1,  // 极简胶囊
-    Orb = 2,      // 悬浮圆球
-    Tile = 3      // 紧凑方砖
+    Card = 0,            // 圆角卡片
+    Capsule = 1,         // 极简胶囊 (横向)
+    Orb = 2,             // 悬浮圆球
+    Tile = 3,            // 紧凑方砖
+    VerticalCapsule = 4  // 竖向胶囊 (侧边专用)
 };
 
 enum class ThemeMode : int {
@@ -158,7 +159,7 @@ struct AppConfig {
         posX = readInt(L"Window", L"PosX", 120);
         posY = readInt(L"Window", L"PosY", 120);
         scale = std::clamp(readFloat(L"Window", L"Scale", 1.0f), 0.65f, 2.0f);
-        shape = (WidgetShape)std::clamp(readInt(L"Visual", L"Shape", 0), 0, 3);
+        shape = (WidgetShape)std::clamp(readInt(L"Visual", L"Shape", 0), 0, 4);
         themeMode = (ThemeMode)std::clamp(readInt(L"Visual", L"ThemeMode", 0), 0, 2);
         transparency = std::clamp(readFloat(L"Visual", L"Transparency", 0.72f), 0.0f, 1.0f);
         refraction = std::clamp(readFloat(L"Visual", L"Refraction", 58.0f), 0.0f, 120.0f);

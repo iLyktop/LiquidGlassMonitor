@@ -36,6 +36,7 @@ enum MenuCmd {
     CMD_SHAPE_CAPSULE,
     CMD_SHAPE_ORB,
     CMD_SHAPE_TILE,
+    CMD_SHAPE_VCAPSULE,
     CMD_OUTLINE,
     CMD_AUTOHIDE,
     CMD_TOPMOST,
@@ -206,7 +207,8 @@ struct AppState {
         HMENU menu = CreatePopupMenu();
         HMENU shapeMenu = CreatePopupMenu();
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Card ? MF_CHECKED : 0), CMD_SHAPE_CARD, L"圆角卡片");
-        AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Capsule ? MF_CHECKED : 0), CMD_SHAPE_CAPSULE, L"极简胶囊");
+        AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Capsule ? MF_CHECKED : 0), CMD_SHAPE_CAPSULE, L"横向胶囊");
+        AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::VerticalCapsule ? MF_CHECKED : 0), CMD_SHAPE_VCAPSULE, L"竖向胶囊 (侧边专用)");
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Orb ? MF_CHECKED : 0), CMD_SHAPE_ORB, L"悬浮圆球");
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Tile ? MF_CHECKED : 0), CMD_SHAPE_TILE, L"紧凑方砖");
 
@@ -234,10 +236,11 @@ struct AppState {
                 ApplyOverlayVisibility();
                 cfg.Save();
                 break;
-            case CMD_SHAPE_CARD:    cfg.shape = WidgetShape::Card;    phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_CAPSULE: cfg.shape = WidgetShape::Capsule; phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_ORB:     cfg.shape = WidgetShape::Orb;     phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_TILE:    cfg.shape = WidgetShape::Tile;    phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_CARD:     cfg.shape = WidgetShape::Card;            phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_CAPSULE:  cfg.shape = WidgetShape::Capsule;         phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_VCAPSULE: cfg.shape = WidgetShape::VerticalCapsule; phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_ORB:      cfg.shape = WidgetShape::Orb;             phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_TILE:     cfg.shape = WidgetShape::Tile;            phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
             case CMD_OUTLINE:
                 cfg.textOutline = !cfg.textOutline;
                 cfg.Save();

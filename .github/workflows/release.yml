@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.1.0.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.1.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -63,14 +63,12 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.0 (\`iLykHardwareMonitor_v2.2.0.apk\`)
-          - **正式合入液态玻璃实时模糊悬浮窗**：Android 12+ 原生 SurfaceFlinger \`FLAG_BLUR_BEHIND\` 实时背景模糊（无需录屏权限），可自定义开关与模糊半径（\`0–120 px\`），不透明度下限放宽至 \`22%\`
-          - **视觉与手感升级**：多层镜面高光反光渐变 + 亮白边缘描边 + 更 Q 弹果冻触控回弹
-          - **个人链接入口**：「概览」页底部一键直达 [www.iLyk.top](https://www.iLyk.top) 与 GitHub 仓库
-          - 100% 纯原生 Kotlin + Jetpack Compose + Material 3（零 WebView）
+            --notes "### Windows 端 v2.2.1 修复与新形态 (\`LiquidGlassMonitor_Win64_v2.2.1.zip\`)
+          - **新增侧边「竖向胶囊」悬浮形态**：专为桌面左/右侧边设计（不挡上方课表和下方任务栏），悬浮窗右键菜单与控制面板均可一键切换
+          - **补回「性能调节」滑块并置顶显示**：在「悬浮窗定制」页第二张卡片即可直接调节**悬浮窗渲染刷新率（15~144 FPS / 跟随屏幕）**和**硬件数据采样间隔（200~3000 ms）**
+          - **彻底修复滚轮与滚动条**：打开/点击面板自动聚焦确保鼠标滚轮丝滑生效，支持**拖拽右侧滚动条**、点击轨道跳转以及键盘上下/PageUp/PageDown/Home/End 翻页
+          - **全面升级窗口自适应排版**：支持更小窗口尺寸（最小 \`620×420\`），硬件 KPI 自动 4 列/2×2 切换，5 个形态按钮自动 5 列/3+2 换行，行为开关自动 2 列/1 列折叠
 
-          ### Windows 端 v2.1.0 (\`LiquidGlassMonitor_Win64_v2.1.0.zip\`)
-          - 保持 \`v2.1\` 满血丝滑手感（\`Present(1, 0)\` 默认跟随屏幕刷新率）
-          - 「性能调节」滑块：刷新率（\`15~144 FPS / 跟随屏幕\`）与数据采样间隔（\`200~3000 ms\`）
-          - 侧边栏底部一键直达 [www.iLyk.top](https://www.iLyk.top) 与 [GitHub · iLyktop](https://github.com/iLyktop)" \
+          ### Android 端 v2.2.0 (\`iLykHardwareMonitor_v2.2.0.apk\`)
+          - Android 12+ 液态玻璃实时模糊悬浮窗 + 个人网站 [www.iLyk.top](https://www.iLyk.top) 与 GitHub 入口" \
             --latest

@@ -188,6 +188,12 @@ public:
                 outW = (int)std::round(182.0f * s);
                 outH = (int)std::round(168.0f * s);
                 break;
+            case WidgetShape::VerticalCapsule: {
+                int shown = std::min(count, 7);
+                outW = (int)std::round(76.0f * s);
+                outH = (int)std::round((24.0f + shown * 54.0f) * s);
+                break;
+            }
         }
     }
 
@@ -227,6 +233,8 @@ public:
         float radius = 24.0f * cfg.scale * dpi;
         if (cfg.shape == WidgetShape::Capsule) {
             radius = glassH * 0.5f;
+        } else if (cfg.shape == WidgetShape::VerticalCapsule) {
+            radius = glassW * 0.5f;
         } else if (cfg.shape == WidgetShape::Orb) {
             radius = std::min(glassW, glassH) * 0.5f;
         } else if (cfg.shape == WidgetShape::Tile) {
@@ -340,6 +348,9 @@ public:
                     break;
                 case WidgetShape::Tile:
                     DrawTileLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, trackColor);
+                    break;
+                case WidgetShape::VerticalCapsule:
+                    DrawVerticalCapsuleLayout(gx, gy, (float)glassW, (float)glassH, cfg.scale * dpi, entries, inkPrimary, inkSecondary, trackColor, divColor);
                     break;
             }
         }
@@ -874,6 +885,60 @@ private:
 
         d2dCtx_->SetTransform(prev);
         bInk1->Release(); bInk2->Release(); bTrack->Release();
+    }
+
+    void DrawVerticalCapsuleLayout(float gx, float gy, float gw, float gh, float s,
+                                   const std::vector<MetricEntry>& entries,
+                                   D2D1_COLOR_F ink1, D2D1_COLOR_F ink2, D2D1_COLOR_F trackCol, D2D1_COLOR_F divCol) {
+        ID2D1SolidColorBrush *bInk1 = nullptr, *bInk2 = nullptr, *bTrack = nullptr, *bDiv = nullptr;
+        d2dCtx_->CreateSolidColorBrush(ink1, &bInk1);
+        d2dCtx_->CreateSolidColorBrush(ink2, &bInk2);
+        d2dCtx_->CreateSolidColorBrush(trackCol, &bTrack);
+        d2dCtx_->CreateSolidColorBrush(divCol, &bDiv);
+
+        D2D1_MATRIX_3X2_F prev;
+        d2dCtx_->GetTransform(&prev);
+        d2dCtx_->SetTransform(D2D1::Matrix3x2F::Scale(s, s, D2D1::Point2F(gx, gy)) * prev);
+
+        float lw = gw / s;
+        float lh = gh / s;
+        int shown = std::min((int)entries.size(), 7);
+        float cellH = (lh - 20.0f) / (float)std::max(1, shown);
+
+        for (int i = 0; i < shown; ++i) {
+            const auto& e = entries[i];
+            float cy = gy + 10.0f + i * cellH;
+            if (i > 0) {
+                d2dCtx_->DrawLine(D2D1::Point2F(gx + 16.0f, cy), D2D1::Point2F(gx + lw - 16.0f, cy), bDiv, 0.8f);
+            }
+
+            ID2D1SolidColorBrush* bAcc = nullptr;
+            d2dCtx_->CreateSolidColorBrush(e.accent, &bAcc);
+
+            // Accent dot + short label centered on top row
+            d2dCtx_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx + lw * 0.5f, cy + 9.0f), 2.8f, 2.8f), bAcc);
+            DrawOutlinedText(e.label, fmtTiny_,
+                D2D1::RectF(gx + 4.0f, cy + 12.0f, gx + lw - 4.0f, cy + 26.0f), bInk2);
+
+            // Main metric value
+            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+            DrawOutlinedText(e.value, fmtLabel_,
+                D2D1::RectF(gx + 2.0f, cy + 24.0f, gx + lw - 2.0f, cy + 44.0f), bInk1);
+            fmtLabel_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+
+            // Tiny progress bar for percentage metrics
+            if (e.percent >= 0.0f) {
+                float bx = gx + 14.0f, bw = lw - 28.0f, by = cy + 45.0f;
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + bw, by + 3.0f), 1.5f, 1.5f), bTrack);
+                float fw = bw * std::clamp(e.percent / 100.0f, 0.04f, 1.0f);
+                d2dCtx_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(bx, by, bx + fw, by + 3.0f), 1.5f, 1.5f), bAcc);
+            }
+
+            bAcc->Release();
+        }
+
+        d2dCtx_->SetTransform(prev);
+        bInk1->Release(); bInk2->Release(); bTrack->Release(); bDiv->Release();
     }
 
     void DrawTuckedIndicator(float gx, float gy, float gw, float gh, float dpi, DockEdge edge, D2D1_COLOR_F ink) {
