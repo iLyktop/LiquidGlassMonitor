@@ -1,6 +1,9 @@
 package com.ilyk.hardwaremonitor.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -27,6 +31,7 @@ fun OverviewScreen(
     onToggleOverlay: () -> Unit,
     onGoOverlayTab: () -> Unit
 ) {
+    val context = LocalContext.current
     val summary = diagJson?.optJSONObject("summary")
     val cpu = diagJson?.optJSONObject("cpu")
     val mem = diagJson?.optJSONObject("memory")
@@ -271,6 +276,67 @@ fun OverviewScreen(
                                         .clip(RoundedCornerShape(3.dp))
                                         .background(barColor)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Author Links Card (www.iLyk.top + GitHub)
+        item {
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "关于与链接",
+                        color = GlassPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.iLyk.top")))
+                                    }
+                                },
+                            color = GlassPalette.Cyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("个人网站", color = GlassPalette.TextSecondary, fontSize = 11.sp)
+                                Spacer(Modifier.height(2.dp))
+                                Text("www.iLyk.top", color = GlassPalette.Cyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/iLyktop/LiquidGlassMonitor")))
+                                    }
+                                },
+                            color = Color(0x18FFFFFF),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 11.dp, horizontal = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("GitHub 仓库", color = GlassPalette.TextSecondary, fontSize = 11.sp)
+                                Spacer(Modifier.height(2.dp))
+                                Text("iLyktop", color = GlassPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
