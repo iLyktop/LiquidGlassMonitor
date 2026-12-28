@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <algorithm>
+#include <random>
 
 #include "config.h"
 #include "physics.h"
@@ -39,6 +40,8 @@ enum MenuCmd {
     CMD_SHAPE_VCAPSULE,
     CMD_OUTLINE,
     CMD_AUTOHIDE,
+    CMD_CLAMP_SCREEN,
+    CMD_LOCK_POS,
     CMD_TOPMOST,
     CMD_CLICKTHROUGH,
     CMD_AUTOSTART,
@@ -69,14 +72,26 @@ struct AppState {
 
     bool dragging = false;
     bool resizing = false;
+    bool clickPending = false;
     POINT dragStartCursor{};
     float dragStartAnchorX = 0.0f;
     float dragStartAnchorY = 0.0f;
     float resizeStartScale = 1.0f;
     POINT prevDragCursor{};
     ULONGLONG prevDragTick = 0;
+    ULONGLONG dragStartTick = 0;
+    int dragSecondsCounted = 0;
     float lastDragVx = 0.0f;
     float lastDragVy = 0.0f;
+
+    // Prank mode runtime state (never persisted as permanent scale/pos)
+    int prankClickCount = 0;
+    bool prankMegaActive = false;
+    ULONGLONG prankMegaEndTick = 0;
+    float prankSavedScale = 1.0f;
+    float prankSavedAnchorX = 120.0f;
+    float prankSavedAnchorY = 120.0f;
+    std::mt19937 rng{ (unsigned int)(GetTickCount64() ^ 0x5F3759DFu) };
 
     float mouseLocalX = 0.0f;
     float mouseLocalY = 0.0f;
@@ -142,6 +157,105 @@ struct AppState {
             dockEdge = DockEdge::None;
             isTucked = false;
             phys.hideTarget = 0.0f;
+        }
+    }
+
+    void JumpToRandomPosition() {
+        RECT wa = GetCurrentMonitorWorkArea();
+        int maxX = std::max((int)wa.left, (int)wa.right - glassW);
+        int maxY = std::max((int)wa.top, (int)wa.bottom - glassH);
+        std::uniform_int_distribution<int> distX((int)wa.left, maxX);
+        std::uniform_int_distribution<int> distY((int)wa.top, maxY);
+
+        float newX = anchorX;
+        float newY = anchorY;
+        for (int i = 0; i < 6; ++i) {
+            float candX = (float)distX(rng);
+            float candY = (float)distY(rng);
+            float dx = candX - anchorX;
+            float dy = candY - anchorY;
+            if (std::sqrt(dx * dx + dy * dy) >= 120.0f * dpi || i == 5) {
+                newX = candX;
+                newY = candY;
+                break;
+            }
+        }
+        anchorX = newX;
+        anchorY = newY;
+        dockEdge = DockEdge::None;
+        isTucked = false;
+        phys.hideTarget = 0.0f;
+        phys.TriggerMorphPop();
+        ApplyWindowLayout(true);
+    }
+
+    void TriggerMegaGrow() {
+        if (prankMegaActive) return;
+        prankSavedScale = cfg.scale;
+        prankSavedAnchorX = anchorX;
+        prankSavedAnchorY = anchorY;
+
+        dragging = false;
+        resizing = false;
+        clickPending = false;
+        ReleaseCapture();
+
+        auto snap = metrics.GetSnapshot();
+        AppConfig baseCfg = cfg;
+        baseCfg.scale = 1.0f;
+        int baseW = 234, baseH = 180;
+        renderer.ComputeGlassLogicalSize(baseCfg, snap, baseW, baseH);
+        float pxBaseW = std::max(1.0f, baseW * dpi);
+        float pxBaseH = std::max(1.0f, baseH * dpi);
+
+        RECT wa = GetCurrentMonitorWorkArea();
+        float availW = std::max(200.0f, (float)(wa.right - wa.left));
+        float availH = std::max(200.0f, (float)(wa.bottom - wa.top));
+
+        // Grow until touching either top/bottom or left/right edges of the work area
+        float megaScale = std::min(availW / pxBaseW, availH / pxBaseH);
+        megaScale = std::clamp(megaScale, 1.5f, 10.0f);
+
+        cfg.scale = megaScale;
+        dockEdge = DockEdge::None;
+        isTucked = false;
+        phys.hideTarget = 0.0f;
+        prankMegaActive = true;
+        prankMegaEndTick = GetTickCount64() + 2000ULL;
+
+        int megaW = (int)std::round(baseW * megaScale * dpi);
+        int megaH = (int)std::round(baseH * megaScale * dpi);
+        anchorX = wa.left + (availW - megaW) * 0.5f;
+        anchorY = wa.top + (availH - megaH) * 0.5f;
+
+        phys.TriggerMorphPop();
+        ApplyWindowLayout(true);
+    }
+
+    void EndMegaGrowIfDue() {
+        if (!prankMegaActive) return;
+        if (GetTickCount64() < prankMegaEndTick) return;
+        prankMegaActive = false;
+        cfg.scale = prankSavedScale;
+        anchorX = prankSavedAnchorX;
+        anchorY = prankSavedAnchorY;
+        if (cfg.clampToScreen) ClampAnchorToWorkArea();
+        phys.TriggerMorphPop();
+        ApplyWindowLayout(true);
+    }
+
+    void TriggerPrankClick(bool allowJump) {
+        if (prankMegaActive) return;
+        if (cfg.prankMegaGrow) {
+            prankClickCount++;
+            if (prankClickCount >= 5) {
+                prankClickCount = 0;
+                TriggerMegaGrow();
+                return;
+            }
+        }
+        if (allowJump && cfg.prankRandomJump) {
+            JumpToRandomPosition();
         }
     }
 
@@ -235,6 +349,8 @@ struct AppState {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING | (cfg.textOutline ? MF_CHECKED : 0), CMD_OUTLINE, L"文字反色描边 (黑字白边/白字黑边)");
         AppendMenuW(menu, MF_STRING | (cfg.edgeAutoHide ? MF_CHECKED : 0), CMD_AUTOHIDE, L"靠边自动隐藏");
+        AppendMenuW(menu, MF_STRING | (cfg.clampToScreen ? MF_CHECKED : 0), CMD_CLAMP_SCREEN, L"禁止拖出屏幕边缘");
+        AppendMenuW(menu, MF_STRING | (cfg.lockPosition ? MF_CHECKED : 0), CMD_LOCK_POS, L"锁定位置");
         AppendMenuW(menu, MF_STRING | (cfg.alwaysOnTop ? MF_CHECKED : 0), CMD_TOPMOST, L"始终置顶");
         AppendMenuW(menu, MF_STRING | (cfg.clickThrough ? MF_CHECKED : 0), CMD_CLICKTHROUGH, L"鼠标穿透");
         AppendMenuW(menu, MF_STRING | (cfg.autoStart ? MF_CHECKED : 0), CMD_AUTOSTART, L"开机自启动");
@@ -265,6 +381,21 @@ struct AppState {
             case CMD_AUTOHIDE:
                 cfg.edgeAutoHide = !cfg.edgeAutoHide;
                 DetectDockEdge();
+                cfg.Save();
+                break;
+            case CMD_CLAMP_SCREEN:
+                cfg.clampToScreen = !cfg.clampToScreen;
+                if (cfg.clampToScreen) {
+                    ClampAnchorToWorkArea();
+                    dockEdge = DockEdge::None;
+                    isTucked = false;
+                    phys.hideTarget = 0.0f;
+                    ApplyWindowLayout(true);
+                }
+                cfg.Save();
+                break;
+            case CMD_LOCK_POS:
+                cfg.lockPosition = !cfg.lockPosition;
                 cfg.Save();
                 break;
             case CMD_TOPMOST:
@@ -396,6 +527,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_LBUTTONDOWN: {
+            if (g_app.prankMegaActive) return 0;
+
             int cx = GET_X_LPARAM(lp);
             int cy = GET_Y_LPARAM(lp);
             int pad = (int)std::round(GlassRenderer::PAD_LOGICAL * g_app.dpi);
@@ -406,34 +539,56 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             GetCursorPos(&g_app.dragStartCursor);
             g_app.prevDragCursor = g_app.dragStartCursor;
             g_app.prevDragTick = GetTickCount64();
+            g_app.dragStartTick = g_app.prevDragTick;
+            g_app.dragSecondsCounted = 0;
             g_app.lastDragVx = g_app.lastDragVy = 0.0f;
+            g_app.clickPending = true;
 
             if (g_app.IsPointInResizeGrip(cx, cy)) {
+                g_app.clickPending = false;
                 g_app.resizing = true;
                 g_app.resizeStartScale = g_app.cfg.scale;
                 g_app.phys.TriggerRipple(lx, ly);
-            } else {
+            } else if (!g_app.cfg.lockPosition) {
                 g_app.dragging = true;
                 g_app.dragStartAnchorX = g_app.anchorX;
                 g_app.dragStartAnchorY = g_app.anchorY;
                 float normX = (lx - g_app.glassW * 0.5f) / std::max(1.0f, g_app.glassW * 0.5f);
                 g_app.phys.BeginDrag(normX, lx, ly);
+            } else {
+                // Locked position: visual ripple only, still tracks prank click
+                g_app.phys.TriggerRipple(lx, ly);
             }
             return 0;
         }
         case WM_LBUTTONUP: {
+            POINT cur{};
+            GetCursorPos(&cur);
+            double dx = (double)(cur.x - g_app.dragStartCursor.x);
+            double dy = (double)(cur.y - g_app.dragStartCursor.y);
+            bool wasClick = g_app.clickPending && (dx * dx + dy * dy < 36.0) && (g_app.dragSecondsCounted == 0);
+            g_app.clickPending = false;
+
             if (g_app.resizing) {
                 g_app.resizing = false;
                 ReleaseCapture();
-                g_app.cfg.Save();
+                if (!g_app.prankMegaActive) g_app.cfg.Save();
             } else if (g_app.dragging) {
                 g_app.dragging = false;
                 ReleaseCapture();
                 g_app.phys.EndDrag(g_app.lastDragVx / g_app.dpi, g_app.lastDragVy / g_app.dpi);
-                g_app.DetectDockEdge();
-                g_app.cfg.posX = (int)std::round(g_app.anchorX);
-                g_app.cfg.posY = (int)std::round(g_app.anchorY);
-                g_app.cfg.Save();
+                if (!g_app.prankMegaActive) {
+                    g_app.DetectDockEdge();
+                    g_app.cfg.posX = (int)std::round(g_app.anchorX);
+                    g_app.cfg.posY = (int)std::round(g_app.anchorY);
+                    g_app.cfg.Save();
+                }
+            } else {
+                ReleaseCapture();
+            }
+
+            if (wasClick && !g_app.prankMegaActive) {
+                g_app.TriggerPrankClick(true);
             }
             return 0;
         }
@@ -583,6 +738,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         float dt = std::chrono::duration<float>(now - prevFrame).count();
         float timeSec = std::chrono::duration<float>(now - startTime).count();
         prevFrame = now;
+
+        g_app.EndMegaGrowIfDue();
+
+        if (g_app.dragging && !g_app.prankMegaActive && (g_app.cfg.prankRandomJump || g_app.cfg.prankMegaGrow)) {
+            int secsHeld = (int)((GetTickCount64() - g_app.dragStartTick) / 1000ULL);
+            while (g_app.dragSecondsCounted < secsHeld && !g_app.prankMegaActive) {
+                g_app.dragSecondsCounted++;
+                g_app.TriggerPrankClick(false);
+            }
+        }
 
         if (g_app.cfg.edgeAutoHide && g_app.dockEdge != DockEdge::None &&
             !g_app.dragging && !g_app.resizing && !g_app.phys.isHovered && !g_app.isTucked) {

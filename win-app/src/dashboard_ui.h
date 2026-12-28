@@ -156,6 +156,9 @@ private:
         ACT_TOGGLE_CLOSE_TRAY,
         ACT_TOGGLE_AUTOSTART,
         ACT_TOGGLE_CLAMP,
+        ACT_TOGGLE_LOCK,
+        ACT_TOGGLE_PRANK_JUMP,
+        ACT_TOGGLE_PRANK_MEGA,
         ACT_TOGGLE_MOD,
         ACT_ADD_CUSTOM,
         ACT_DEL_CUSTOM,
@@ -758,7 +761,7 @@ private:
 
         // 5. Behavior toggles (responsive 2 columns or 1 column on narrow windows)
         bool twoCol = (w >= 540.0f);
-        float behH = twoCol ? 136.0f : 260.0f;
+        float behH = twoCol ? 176.0f : 300.0f;
         DrawCard(x, y, w, behH, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
         if (twoCol) {
             float halfW = (w - 48.0f) * 0.5f;
@@ -768,6 +771,7 @@ private:
             DrawToggleRow(x + 32 + halfW, y + 50, halfW, L"关闭窗口隐藏到托盘", L"点击右上角 X 缩进任务栏托盘", cfg_->closeToTray, ACT_TOGGLE_CLOSE_TRAY);
             DrawToggleRow(x + 16, y + 90, halfW, L"开机自启动", L"登录 Windows 自动启动本程序", cfg_->autoStart, ACT_TOGGLE_AUTOSTART);
             DrawToggleRow(x + 32 + halfW, y + 90, halfW, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
+            DrawToggleRow(x + 16, y + 130, halfW, L"锁定悬浮窗位置", L"锁定后无法拖动，右键可随时解锁", cfg_->lockPosition, ACT_TOGGLE_LOCK);
         } else {
             DrawToggleRow(x + 16, y + 10,  w - 32, L"显示桌面悬浮窗", L"开关实时液态玻璃浮窗", cfg_->showOverlay, ACT_TOGGLE_OVERLAY);
             DrawToggleRow(x + 16, y + 50,  w - 32, L"始终置顶", L"保持悬浮在普通窗口之上", cfg_->alwaysOnTop, ACT_TOGGLE_TOPMOST);
@@ -775,8 +779,26 @@ private:
             DrawToggleRow(x + 16, y + 130, w - 32, L"关闭窗口隐藏到托盘", L"点击右上角 X 缩进任务栏托盘", cfg_->closeToTray, ACT_TOGGLE_CLOSE_TRAY);
             DrawToggleRow(x + 16, y + 170, w - 32, L"开机自启动", L"登录 Windows 自动启动本程序", cfg_->autoStart, ACT_TOGGLE_AUTOSTART);
             DrawToggleRow(x + 16, y + 210, w - 32, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
+            DrawToggleRow(x + 16, y + 250, w - 32, L"锁定悬浮窗位置", L"锁定后无法拖动，右键可随时解锁", cfg_->lockPosition, ACT_TOGGLE_LOCK);
         }
-        y += behH + 16.0f;
+        y += behH + 14.0f;
+
+        // 6. Prank Mode card (ALL default OFF!)
+        float prankH = 128.0f;
+        DrawCard(x, y, w, prankH, D2D1::ColorF(0.145f, 0.105f, 0.165f), D2D1::ColorF(0.95f, 0.45f, 0.72f, 0.35f), 14.0f);
+        ID2D1SolidColorBrush* bPrank = nullptr;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.56f, 0.80f), &bPrank);
+        rt_->DrawTextW(L"恶搞模式（娱乐选项 · 全部默认关闭）", 20, fH2_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), bPrank ? bPrank : bAcc);
+        if (bPrank) bPrank->Release();
+        DrawToggleRow(x + 16, y + 38, w - 32,
+            L"点击随机闪现位置",
+            L"左键点击悬浮窗后，立刻在屏幕工作区内随机瞬移（每拖动 1 秒算点击 1 次）",
+            cfg_->prankRandomJump, ACT_TOGGLE_PRANK_JUMP);
+        DrawToggleRow(x + 16, y + 78, w - 32,
+            L"连击 5 次变巨无霸（2 秒自动复原）",
+            L"连续点击/每拖动 1 秒满 5 次后突然暴涨顶住屏幕边缘，展示 2 秒后缩回原位",
+            cfg_->prankMegaGrow, ACT_TOGGLE_PRANK_MEGA);
+        y += prankH + 16.0f;
 
         return y;
     }
@@ -969,6 +991,18 @@ private:
             case ACT_TOGGLE_CLAMP:
                 cfg_->clampToScreen = !cfg_->clampToScreen;
                 ShowToast(cfg_->clampToScreen ? L"已禁止拖出屏幕边缘（仅贴边停靠）" : L"已允许拖出屏幕边缘");
+                break;
+            case ACT_TOGGLE_LOCK:
+                cfg_->lockPosition = !cfg_->lockPosition;
+                ShowToast(cfg_->lockPosition ? L"已锁定悬浮窗位置（右键可解锁）" : L"已解锁悬浮窗位置");
+                break;
+            case ACT_TOGGLE_PRANK_JUMP:
+                cfg_->prankRandomJump = !cfg_->prankRandomJump;
+                ShowToast(cfg_->prankRandomJump ? L"已开启恶搞：点击随机闪现！" : L"已关闭点击随机闪现");
+                break;
+            case ACT_TOGGLE_PRANK_MEGA:
+                cfg_->prankMegaGrow = !cfg_->prankMegaGrow;
+                ShowToast(cfg_->prankMegaGrow ? L"已开启恶搞：连击 5 次变巨无霸！" : L"已关闭连击 5 次变巨无霸");
                 break;
             case ACT_TOGGLE_MOD:
                 switch (param) {
