@@ -96,15 +96,12 @@ public:
         customModules_ = cfg.customModules;
         customLastRun_.assign(customModules_.size(), 0);
         customCachedVals_.assign(customModules_.size(), L"...");
+        sampleIntervalMs_.store(std::clamp(cfg.sampleIntervalMs, 200, 3000), std::memory_order_relaxed);
     }
 
     MetricsSnapshot GetSnapshot() const {
         WinLockGuard lk(snapMtx_);
         return snap_;
-    }
-
-    uint64_t GetVersion() const {
-        return snapVersion_.load(std::memory_order_relaxed);
     }
 
     static std::wstring FormatSpeed(double bps) {
@@ -123,7 +120,7 @@ public:
 
 private:
     std::atomic<bool> running_{false};
-    std::atomic<uint64_t> snapVersion_{0};
+    std::atomic<int> sampleIntervalMs_{900};
     HANDLE workerThread_ = nullptr;
     mutable WinMutex snapMtx_;
     MetricsSnapshot snap_;
@@ -289,7 +286,15 @@ private:
         double peakNetBps = 512.0 * 1024.0;
 
         while (running_) {
-            Sleep(900);
+            int targetMs = std::clamp(sampleIntervalMs_.load(std::memory_order_relaxed), 200, 3000);
+            int slept = 0;
+            while (running_ && slept < targetMs) {
+                int step = std::min(100, targetMs - slept);
+                Sleep((DWORD)step);
+                slept += step;
+                int latest = std::clamp(sampleIntervalMs_.load(std::memory_order_relaxed), 200, 3000);
+                if (latest < targetMs) targetMs = latest;
+            }
             if (!running_) break;
 
             auto now = std::chrono::steady_clock::now();
@@ -448,7 +453,6 @@ private:
                 snap_.gpuHistory.assign(gpuHist.begin(), gpuHist.end());
                 snap_.netHistory.assign(netHist.begin(), netHist.end());
                 snap_.customValues = std::move(cVals);
-                snapVersion_.fetch_add(1, std::memory_order_release);
             }
         }
 

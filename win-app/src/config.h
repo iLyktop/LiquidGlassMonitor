@@ -18,21 +18,13 @@ enum class WidgetShape : int {
     Card = 0,     // 圆角卡片
     Capsule = 1,  // 极简胶囊
     Orb = 2,      // 悬浮圆球
-    Tile = 3,     // 紧凑方砖
-    Vertical = 4  // 竖向侧边条
+    Tile = 3      // 紧凑方砖
 };
 
 enum class ThemeMode : int {
     Auto = 0,     // 自适应背景亮度
     LightBg = 1,  // 浅色背景模式 (深色文字)
     DarkBg = 2    // 深色背景模式 (浅色文字)
-};
-
-enum class TextOutlineMode : int {
-    Auto = 0,                  // 自动反色描边 (暗底白字包黑边 / 亮底黑字包白边)
-    Off = 1,                   // 关闭描边
-    WhiteTextBlackOutline = 2, // 始终白字包黑边
-    BlackTextWhiteOutline = 3  // 始终黑字包白边
 };
 
 enum class DockEdge : int {
@@ -51,27 +43,25 @@ struct CustomModule {
 };
 
 struct AppConfig {
-    // Window position & scale
     int posX = 120;
     int posY = 120;
-    float scale = 1.0f; // 0.65 - 2.0
+    float scale = 1.0f;
 
-    // Visual & behavior
     WidgetShape shape = WidgetShape::Card;
     ThemeMode themeMode = ThemeMode::Auto;
-    TextOutlineMode textOutlineMode = TextOutlineMode::Auto;
-    float transparency = 0.72f;  // 0.0 (frosted) - 1.0 (crystal clear)
-    float refraction = 58.0f;    // 0.0 - 120.0
-    bool enableShadow = false;   // Default OFF: zero murky background shadow sheet!
+    float transparency = 0.72f;
+    float refraction = 58.0f;
+    bool textOutline = true;       // 黑字包白边 / 白字包黑边
+    bool showOverlay = true;
     bool alwaysOnTop = true;
     bool edgeAutoHide = true;
     bool clickThrough = false;
+    bool closeToTray = true;       // 关闭主窗口时隐藏到任务栏托盘
     bool autoStart = false;
-    bool closeToTray = true;     // Hide main panel to system tray on close
-    bool showOverlay = true;
-    int orbMetricIndex = 0;      // 0=CPU, 1=GPU, 2=RAM, 3=NET
+    int orbMetricIndex = 0;
+    int renderFps = 0;             // 0 = 跟随屏幕刷新率 (Vsync 默认), 其他值 = 15..144 FPS 上限
+    int sampleIntervalMs = 900;    // 硬件数据采样间隔 (毫秒), 默认 900ms
 
-    // Built-in modules enabled flags
     bool showCpu = true;
     bool showGpu = true;
     bool showNetDown = true;
@@ -83,7 +73,6 @@ struct AppConfig {
     bool showPing = false;
     std::wstring pingHost = L"223.5.5.5";
 
-    // User custom modules
     std::vector<CustomModule> customModules;
 
     static std::wstring GetExeDir() {
@@ -114,16 +103,17 @@ struct AppConfig {
         writeFloat(L"Window", L"Scale", scale);
         writeInt(L"Visual", L"Shape", (int)shape);
         writeInt(L"Visual", L"ThemeMode", (int)themeMode);
-        writeInt(L"Visual", L"TextOutlineMode", (int)textOutlineMode);
         writeFloat(L"Visual", L"Transparency", transparency);
         writeFloat(L"Visual", L"Refraction", refraction);
-        writeInt(L"Visual", L"EnableShadow", enableShadow ? 1 : 0);
+        writeInt(L"Visual", L"TextOutline", textOutline ? 1 : 0);
+        writeInt(L"Behavior", L"ShowOverlay", showOverlay ? 1 : 0);
         writeInt(L"Behavior", L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
         writeInt(L"Behavior", L"EdgeAutoHide", edgeAutoHide ? 1 : 0);
-        writeInt(L"Behavior", L"AutoStart", autoStart ? 1 : 0);
         writeInt(L"Behavior", L"CloseToTray", closeToTray ? 1 : 0);
-        writeInt(L"Behavior", L"ShowOverlay", showOverlay ? 1 : 0);
+        writeInt(L"Behavior", L"AutoStart", autoStart ? 1 : 0);
         writeInt(L"Behavior", L"OrbMetricIndex", orbMetricIndex);
+        writeInt(L"Performance", L"RenderFps", renderFps);
+        writeInt(L"Performance", L"SampleIntervalMs", sampleIntervalMs);
 
         writeInt(L"Modules", L"CPU", showCpu ? 1 : 0);
         writeInt(L"Modules", L"GPU", showGpu ? 1 : 0);
@@ -168,18 +158,19 @@ struct AppConfig {
         posX = readInt(L"Window", L"PosX", 120);
         posY = readInt(L"Window", L"PosY", 120);
         scale = std::clamp(readFloat(L"Window", L"Scale", 1.0f), 0.65f, 2.0f);
-        shape = (WidgetShape)std::clamp(readInt(L"Visual", L"Shape", 0), 0, 4);
+        shape = (WidgetShape)std::clamp(readInt(L"Visual", L"Shape", 0), 0, 3);
         themeMode = (ThemeMode)std::clamp(readInt(L"Visual", L"ThemeMode", 0), 0, 2);
-        textOutlineMode = (TextOutlineMode)std::clamp(readInt(L"Visual", L"TextOutlineMode", 0), 0, 3);
         transparency = std::clamp(readFloat(L"Visual", L"Transparency", 0.72f), 0.0f, 1.0f);
         refraction = std::clamp(readFloat(L"Visual", L"Refraction", 58.0f), 0.0f, 120.0f);
-        enableShadow = readInt(L"Visual", L"EnableShadow", 0) != 0;
+        textOutline = readInt(L"Visual", L"TextOutline", 1) != 0;
+        showOverlay = readInt(L"Behavior", L"ShowOverlay", 1) != 0;
         alwaysOnTop = readInt(L"Behavior", L"AlwaysOnTop", 1) != 0;
         edgeAutoHide = readInt(L"Behavior", L"EdgeAutoHide", 1) != 0;
-        autoStart = IsAutoStartRegistered() || (readInt(L"Behavior", L"AutoStart", 0) != 0);
         closeToTray = readInt(L"Behavior", L"CloseToTray", 1) != 0;
-        showOverlay = readInt(L"Behavior", L"ShowOverlay", 1) != 0;
+        autoStart = readInt(L"Behavior", L"AutoStart", 0) != 0;
         orbMetricIndex = std::clamp(readInt(L"Behavior", L"OrbMetricIndex", 0), 0, 3);
+        renderFps = std::clamp(readInt(L"Performance", L"RenderFps", 0), 0, 144);
+        sampleIntervalMs = std::clamp(readInt(L"Performance", L"SampleIntervalMs", 900), 200, 3000);
 
         showCpu = readInt(L"Modules", L"CPU", 1) != 0;
         showGpu = readInt(L"Modules", L"GPU", 1) != 0;
@@ -208,21 +199,6 @@ struct AppConfig {
         }
     }
 
-    static bool IsAutoStartRegistered() {
-        HKEY hKey = nullptr;
-        bool exists = false;
-        if (RegOpenKeyExW(HKEY_CURRENT_USER,
-            L"Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-            0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-            DWORD type = 0, sz = 0;
-            if (RegQueryValueExW(hKey, L"LiquidGlassMonitor", nullptr, &type, nullptr, &sz) == ERROR_SUCCESS && sz > 2) {
-                exists = true;
-            }
-            RegCloseKey(hKey);
-        }
-        return exists;
-    }
-
     static void ApplyAutoStart(bool enable) {
         HKEY hKey = nullptr;
         if (RegOpenKeyExW(HKEY_CURRENT_USER,
@@ -231,7 +207,7 @@ struct AppConfig {
             if (enable) {
                 wchar_t exePath[MAX_PATH] = {0};
                 GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-                std::wstring val = L"\"" + std::wstring(exePath) + L"\" --minimized";
+                std::wstring val = L"\"" + std::wstring(exePath) + L"\"";
                 RegSetValueExW(hKey, L"LiquidGlassMonitor", 0, REG_SZ,
                     (const BYTE*)val.c_str(), (DWORD)((val.size() + 1) * sizeof(wchar_t)));
             } else {

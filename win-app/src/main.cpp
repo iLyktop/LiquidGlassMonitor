@@ -4,7 +4,9 @@
 #ifndef _UNICODE
 #define _UNICODE
 #endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <windowsx.h>
@@ -14,7 +16,6 @@
 #include <chrono>
 #include <cmath>
 #include <algorithm>
-#include <cwchar>
 
 #include "config.h"
 #include "physics.h"
@@ -27,22 +28,15 @@
 #endif
 
 static constexpr UINT WM_TRAYICON = WM_APP + 101;
-static constexpr UINT IDI_APPICON = 101;
 
 enum MenuCmd {
-    CMD_DASHBOARD_HW = 2001,
-    CMD_DASHBOARD_OVERLAY,
+    CMD_DASHBOARD = 2001,
     CMD_TOGGLE_OVERLAY,
     CMD_SHAPE_CARD,
     CMD_SHAPE_CAPSULE,
     CMD_SHAPE_ORB,
     CMD_SHAPE_TILE,
-    CMD_SHAPE_VERTICAL,
-    CMD_OUTLINE_AUTO,
-    CMD_OUTLINE_OFF,
-    CMD_OUTLINE_WHITE_BLACK,
-    CMD_OUTLINE_BLACK_WHITE,
-    CMD_SHADOW_TOGGLE,
+    CMD_OUTLINE,
     CMD_AUTOHIDE,
     CMD_TOPMOST,
     CMD_CLICKTHROUGH,
@@ -60,18 +54,17 @@ struct AppState {
     GlassRenderer renderer;
     DashboardWindow dashboard;
     NOTIFYICONDATAW nid{};
-    bool shownTrayTip = false;
 
     float dpi = 1.0f;
     int glassW = 234;
     int glassH = 180;
-    int winW = 310;
-    int winH = 256;
+    int winW = 302;
+    int winH = 248;
 
     float anchorX = 120.0f;
     float anchorY = 120.0f;
-    int curWinX = 82;
-    int curWinY = 82;
+    int curWinX = 86;
+    int curWinY = 86;
 
     bool dragging = false;
     bool resizing = false;
@@ -92,20 +85,6 @@ struct AppState {
     ULONGLONG hoverLeaveTick = 0;
     bool isTucked = false;
 
-    MetricsSnapshot cachedSnap;
-    uint64_t cachedSnapVer = ~0ULL;
-    bool needsImmediateRedraw = true;
-
-    bool RefreshCachedSnapshot() {
-        uint64_t ver = metrics.GetVersion();
-        if (ver != cachedSnapVer) {
-            cachedSnap = metrics.GetSnapshot();
-            cachedSnapVer = ver;
-            return true;
-        }
-        return false;
-    }
-
     void UpdateDpi() {
         HMODULE u32 = GetModuleHandleW(L"user32.dll");
         using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -117,7 +96,8 @@ struct AppState {
     RECT GetCurrentMonitorWorkArea() const {
         POINT pt{ (LONG)anchorX + glassW / 2, (LONG)anchorY + glassH / 2 };
         HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        MONITORINFO mi{ sizeof(MONITORINFO) };
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(MONITORINFO);
         GetMonitorInfoW(mon, &mi);
         return mi.rcWork;
     }
@@ -149,13 +129,12 @@ struct AppState {
 
     void ApplyOverlayVisibility() {
         ShowWindow(hwnd, cfg.showOverlay ? SW_SHOWNOACTIVATE : SW_HIDE);
-        needsImmediateRedraw = true;
     }
 
     void ApplyWindowLayout(bool forceResize = false) {
-        RefreshCachedSnapshot();
+        auto snap = metrics.GetSnapshot();
         int logW = 234, logH = 180;
-        renderer.ComputeGlassLogicalSize(cfg, cachedSnap, logW, logH);
+        renderer.ComputeGlassLogicalSize(cfg, snap, logW, logH);
 
         int newGlassW = (int)std::round(logW * dpi);
         int newGlassH = (int)std::round(logH * dpi);
@@ -191,7 +170,6 @@ struct AppState {
             if (!sizeChanged) swpFlags |= SWP_NOSIZE;
             if (!posChanged) swpFlags |= SWP_NOMOVE;
             SetWindowPos(hwnd, nullptr, curWinX, curWinY, winW, winH, swpFlags);
-            needsImmediateRedraw = true;
         }
         if (sizeChanged) {
             renderer.Resize(winW, winH);
@@ -208,31 +186,8 @@ struct AppState {
             0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
 
-    void ResetPosition() {
-        anchorX = 120.0f; anchorY = 120.0f;
-        cfg.posX = 120; cfg.posY = 120; cfg.scale = 1.0f;
-        cfg.showOverlay = true;
-        dockEdge = DockEdge::None; isTucked = false; phys.hideTarget = 0.0f;
-        phys.TriggerMorphPop();
-        cfg.Save();
-        ApplyOverlayVisibility();
-        ApplyWindowLayout(true);
-    }
-
-    void NotifyMinimizedToTray() {
-        if (shownTrayTip) return;
-        shownTrayTip = true;
-        nid.uFlags = NIF_INFO;
-        wcscpy_s(nid.szInfoTitle, L"LiquidGlass Monitor 已最小化到托盘");
-        wcscpy_s(nid.szInfo, L"悬浮窗继续在桌面运行。双击托盘图标可重新打开硬件面板，右键可退出程序。");
-        nid.dwInfoFlags = NIIF_INFO;
-        Shell_NotifyIconW(NIM_MODIFY, &nid);
-        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    }
-
-    void OpenDashboard(int tab) {
-        dashboard.Show(
-            hInst, hwnd, &cfg, &metrics,
+    void OpenDashboard() {
+        dashboard.Show(hInst, &cfg, &metrics,
             [this](bool shapeChanged) {
                 metrics.UpdateConfig(cfg);
                 ApplyOverlayVisibility();
@@ -241,68 +196,52 @@ struct AppState {
                 if (shapeChanged) phys.TriggerMorphPop();
                 ApplyWindowLayout(true);
             },
-            [this]() { ResetPosition(); },
-            [this]() { NotifyMinimizedToTray(); },
-            []() { PostQuitMessage(0); },
-            tab
+            []() {
+                PostQuitMessage(0);
+            }
         );
     }
 
     void ShowContextMenu(POINT screenPt) {
         HMENU menu = CreatePopupMenu();
-
         HMENU shapeMenu = CreatePopupMenu();
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Card ? MF_CHECKED : 0), CMD_SHAPE_CARD, L"圆角卡片");
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Capsule ? MF_CHECKED : 0), CMD_SHAPE_CAPSULE, L"极简胶囊");
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Orb ? MF_CHECKED : 0), CMD_SHAPE_ORB, L"悬浮圆球");
         AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Tile ? MF_CHECKED : 0), CMD_SHAPE_TILE, L"紧凑方砖");
-        AppendMenuW(shapeMenu, MF_STRING | (cfg.shape == WidgetShape::Vertical ? MF_CHECKED : 0), CMD_SHAPE_VERTICAL, L"竖向侧边条");
 
-        HMENU outlineMenu = CreatePopupMenu();
-        AppendMenuW(outlineMenu, MF_STRING | (cfg.textOutlineMode == TextOutlineMode::Auto ? MF_CHECKED : 0), CMD_OUTLINE_AUTO, L"自动反色描边 (推荐)");
-        AppendMenuW(outlineMenu, MF_STRING | (cfg.textOutlineMode == TextOutlineMode::WhiteTextBlackOutline ? MF_CHECKED : 0), CMD_OUTLINE_WHITE_BLACK, L"白字包黑边");
-        AppendMenuW(outlineMenu, MF_STRING | (cfg.textOutlineMode == TextOutlineMode::BlackTextWhiteOutline ? MF_CHECKED : 0), CMD_OUTLINE_BLACK_WHITE, L"黑字包白边");
-        AppendMenuW(outlineMenu, MF_STRING | (cfg.textOutlineMode == TextOutlineMode::Off ? MF_CHECKED : 0), CMD_OUTLINE_OFF, L"关闭文字描边");
-
-        AppendMenuW(menu, MF_STRING, CMD_DASHBOARD_HW, L"打开电脑硬件信息面板...");
-        AppendMenuW(menu, MF_STRING, CMD_DASHBOARD_OVERLAY, L"悬浮窗定制与设置...");
-        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING, CMD_DASHBOARD, L"打开硬件中心与设置面板...");
         AppendMenuW(menu, MF_STRING | (cfg.showOverlay ? MF_CHECKED : 0), CMD_TOGGLE_OVERLAY, L"显示桌面悬浮窗");
         AppendMenuW(menu, MF_POPUP, (UINT_PTR)shapeMenu, L"切换悬浮形态");
-        AppendMenuW(menu, MF_POPUP, (UINT_PTR)outlineMenu, L"文字描边模式");
-        AppendMenuW(menu, MF_STRING | (cfg.enableShadow ? MF_CHECKED : 0), CMD_SHADOW_TOGGLE, L"悬浮窗微接触阴影");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_STRING | (cfg.textOutline ? MF_CHECKED : 0), CMD_OUTLINE, L"文字反色描边 (黑字白边/白字黑边)");
         AppendMenuW(menu, MF_STRING | (cfg.edgeAutoHide ? MF_CHECKED : 0), CMD_AUTOHIDE, L"靠边自动隐藏");
         AppendMenuW(menu, MF_STRING | (cfg.alwaysOnTop ? MF_CHECKED : 0), CMD_TOPMOST, L"始终置顶");
-        AppendMenuW(menu, MF_STRING | (cfg.clickThrough ? MF_CHECKED : 0), CMD_CLICKTHROUGH, L"鼠标穿透 (托盘可取消)");
-        AppendMenuW(menu, MF_STRING | (cfg.autoStart ? MF_CHECKED : 0), CMD_AUTOSTART, L"开机自动启动");
+        AppendMenuW(menu, MF_STRING | (cfg.clickThrough ? MF_CHECKED : 0), CMD_CLICKTHROUGH, L"鼠标穿透");
+        AppendMenuW(menu, MF_STRING | (cfg.autoStart ? MF_CHECKED : 0), CMD_AUTOSTART, L"开机自启动");
         AppendMenuW(menu, MF_STRING, CMD_RESET_POS, L"重置位置与大小");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(menu, MF_STRING, CMD_EXIT, L"退出 LiquidGlass Monitor");
+        AppendMenuW(menu, MF_STRING, CMD_EXIT, L"退出程序");
 
         SetForegroundWindow(hwnd);
         int cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, screenPt.x, screenPt.y, 0, hwnd, nullptr);
         DestroyMenu(menu);
 
         switch (cmd) {
-            case CMD_DASHBOARD_HW: OpenDashboard(0); break;
-            case CMD_DASHBOARD_OVERLAY: OpenDashboard(1); break;
+            case CMD_DASHBOARD: OpenDashboard(); break;
             case CMD_TOGGLE_OVERLAY:
                 cfg.showOverlay = !cfg.showOverlay;
-                cfg.Save();
                 ApplyOverlayVisibility();
-                dashboard.RefreshIfVisible();
+                cfg.Save();
                 break;
-            case CMD_SHAPE_CARD:     cfg.shape = WidgetShape::Card;     phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_CAPSULE:  cfg.shape = WidgetShape::Capsule;  phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_ORB:      cfg.shape = WidgetShape::Orb;      phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_TILE:     cfg.shape = WidgetShape::Tile;     phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_SHAPE_VERTICAL: cfg.shape = WidgetShape::Vertical; phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
-            case CMD_OUTLINE_AUTO:        cfg.textOutlineMode = TextOutlineMode::Auto; cfg.Save(); break;
-            case CMD_OUTLINE_OFF:         cfg.textOutlineMode = TextOutlineMode::Off; cfg.Save(); break;
-            case CMD_OUTLINE_WHITE_BLACK: cfg.textOutlineMode = TextOutlineMode::WhiteTextBlackOutline; cfg.Save(); break;
-            case CMD_OUTLINE_BLACK_WHITE: cfg.textOutlineMode = TextOutlineMode::BlackTextWhiteOutline; cfg.Save(); break;
-            case CMD_SHADOW_TOGGLE:       cfg.enableShadow = !cfg.enableShadow; cfg.Save(); break;
+            case CMD_SHAPE_CARD:    cfg.shape = WidgetShape::Card;    phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_CAPSULE: cfg.shape = WidgetShape::Capsule; phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_ORB:     cfg.shape = WidgetShape::Orb;     phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_SHAPE_TILE:    cfg.shape = WidgetShape::Tile;    phys.TriggerMorphPop(); cfg.Save(); ApplyWindowLayout(true); break;
+            case CMD_OUTLINE:
+                cfg.textOutline = !cfg.textOutline;
+                cfg.Save();
+                break;
             case CMD_AUTOHIDE:
                 cfg.edgeAutoHide = !cfg.edgeAutoHide;
                 DetectDockEdge();
@@ -323,18 +262,21 @@ struct AppState {
                 cfg.Save();
                 break;
             case CMD_RESET_POS:
-                ResetPosition();
+                anchorX = 120.0f; anchorY = 120.0f;
+                cfg.posX = 120; cfg.posY = 120; cfg.scale = 1.0f;
+                dockEdge = DockEdge::None; isTucked = false; phys.hideTarget = 0.0f;
+                phys.TriggerMorphPop();
+                cfg.Save();
+                ApplyWindowLayout(true);
                 break;
             case CMD_EXIT:
                 PostQuitMessage(0);
                 break;
         }
-        if (cmd != 0) needsImmediateRedraw = true;
-        dashboard.RefreshIfVisible();
     }
 
     bool IsPointInResizeGrip(int clientX, int clientY) const {
-        if (cfg.shape != WidgetShape::Card && cfg.shape != WidgetShape::Vertical) return false;
+        if (cfg.shape != WidgetShape::Card) return false;
         int pad = (int)std::round(GlassRenderer::PAD_LOGICAL * dpi);
         int lx = clientX - pad;
         int ly = clientY - pad;
@@ -389,7 +331,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.trackingLeave = true;
             }
             g_app.phys.SetHovered(true);
-            g_app.needsImmediateRedraw = true;
 
             if (g_app.isTucked) {
                 g_app.isTucked = false;
@@ -429,7 +370,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g_app.trackingLeave = false;
             g_app.phys.SetHovered(false);
             g_app.hoverLeaveTick = GetTickCount64();
-            g_app.needsImmediateRedraw = true;
             return 0;
 
         case WM_LBUTTONDOWN: {
@@ -456,7 +396,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 float normX = (lx - g_app.glassW * 0.5f) / std::max(1.0f, g_app.glassW * 0.5f);
                 g_app.phys.BeginDrag(normX, lx, ly);
             }
-            g_app.needsImmediateRedraw = true;
             return 0;
         }
         case WM_LBUTTONUP: {
@@ -473,7 +412,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.posY = (int)std::round(g_app.anchorY);
                 g_app.cfg.Save();
             }
-            g_app.needsImmediateRedraw = true;
             return 0;
         }
         case WM_LBUTTONDBLCLK: {
@@ -481,9 +419,8 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.orbMetricIndex = (g_app.cfg.orbMetricIndex + 1) % 4;
                 g_app.phys.TriggerMorphPop();
                 g_app.cfg.Save();
-                g_app.needsImmediateRedraw = true;
             } else {
-                g_app.OpenDashboard(0);
+                g_app.OpenDashboard();
             }
             return 0;
         }
@@ -505,7 +442,6 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g_app.cfg.orbMetricIndex = (g_app.cfg.orbMetricIndex + (delta > 0 ? 1 : 3)) % 4;
                 g_app.phys.TriggerMorphPop();
                 g_app.cfg.Save();
-                g_app.needsImmediateRedraw = true;
             }
             return 0;
         }
@@ -515,7 +451,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 GetCursorPos(&pt);
                 g_app.ShowContextMenu(pt);
             } else if (lp == WM_LBUTTONDBLCLK || lp == WM_LBUTTONUP) {
-                if (lp == WM_LBUTTONDBLCLK) g_app.OpenDashboard(0);
+                g_app.OpenDashboard();
             }
             return 0;
         }
@@ -531,12 +467,13 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     HANDLE hMutex = CreateMutexW(nullptr, TRUE, L"Local\\LiquidGlassMonitor_SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         if (hMutex) CloseHandle(hMutex);
+        CoUninitialize();
         return 0;
     }
 
@@ -548,18 +485,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
     INITCOMMONCONTROLSEX icc{ sizeof(INITCOMMONCONTROLSEX), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
-    bool startMinimized = (cmdLine && wcsstr(cmdLine, L"--minimized") != nullptr);
-
     g_app.hInst = hInst;
     g_app.cfg.Load();
     g_app.anchorX = (float)g_app.cfg.posX;
     g_app.anchorY = (float)g_app.cfg.posY;
 
-    WNDCLASSEXW wc{ sizeof(WNDCLASSEXW) };
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInst;
-    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APPICON));
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = L"LiquidGlassMonitorWnd";
     RegisterClassExW(&wc);
@@ -567,42 +502,38 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
     DWORD exStyle = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | (g_app.cfg.alwaysOnTop ? WS_EX_TOPMOST : 0);
     g_app.hwnd = CreateWindowExW(
         exStyle, L"LiquidGlassMonitorWnd", L"LiquidGlass Monitor",
-        WS_POPUP, 100, 100, 310, 260, nullptr, nullptr, hInst, nullptr
+        WS_POPUP, 100, 100, 300, 260, nullptr, nullptr, hInst, nullptr
     );
-    if (!g_app.hwnd) return 1;
+    if (!g_app.hwnd) { CoUninitialize(); return 1; }
 
     SetWindowDisplayAffinity(g_app.hwnd, WDA_EXCLUDEFROMCAPTURE);
 
     g_app.UpdateDpi();
-    if (!g_app.renderer.Init(g_app.hwnd, 310, 260)) {
+    if (!g_app.renderer.Init(g_app.hwnd, 300, 260)) {
         MessageBoxW(nullptr, L"初始化 Direct3D 11 / DirectComposition 失败，请确认系统为 Windows 10/11。", L"LiquidGlass Monitor", MB_ICONERROR);
+        CoUninitialize();
         return 1;
     }
 
-    // System tray icon with custom orb icon
     g_app.nid.cbSize = sizeof(NOTIFYICONDATAW);
     g_app.nid.hWnd = g_app.hwnd;
     g_app.nid.uID = 1;
     g_app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_TRAYICON;
-    g_app.nid.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(IDI_APPICON));
-    if (!g_app.nid.hIcon) g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wcscpy_s(g_app.nid.szTip, L"LiquidGlass Monitor (双击打开硬件面板 / 右键菜单退出)");
+    g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wcscpy_s(g_app.nid.szTip, L"LiquidGlass Monitor (点击打开硬件中心 / 右键菜单)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
     g_app.metrics.Start(g_app.cfg);
     g_app.DetectDockEdge();
     g_app.ApplyWindowLayout(true);
     g_app.ApplyOverlayVisibility();
-
-    // Open the sleek Hardware Info & Settings Dashboard on normal launch (skip if --minimized autostart)
-    if (!startMinimized) {
-        g_app.OpenDashboard(0);
-    }
+    // Show the sleek Hardware & Settings Dashboard on first launch (closes to tray!)
+    g_app.OpenDashboard();
 
     auto startTime = std::chrono::steady_clock::now();
     auto prevFrame = startTime;
-    bool lastBackdropChanged = false;
+    ULONGLONG lastDashRefresh = 0;
 
     MSG msg{};
     bool running = true;
@@ -617,65 +548,55 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR cmdLine, int) {
         }
         if (!running) break;
 
-        if (!g_app.cfg.showOverlay) {
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, 250, QS_ALLINPUT);
-            prevFrame = std::chrono::steady_clock::now();
-            continue;
-        }
-
-        if (g_app.RefreshCachedSnapshot()) {
-            g_app.needsImmediateRedraw = true;
-        }
+        auto now = std::chrono::steady_clock::now();
+        float dt = std::chrono::duration<float>(now - prevFrame).count();
+        float timeSec = std::chrono::duration<float>(now - startTime).count();
+        prevFrame = now;
 
         if (g_app.cfg.edgeAutoHide && g_app.dockEdge != DockEdge::None &&
             !g_app.dragging && !g_app.resizing && !g_app.phys.isHovered && !g_app.isTucked) {
             if (GetTickCount64() - g_app.hoverLeaveTick > 650) {
                 g_app.isTucked = true;
                 g_app.phys.hideTarget = 1.0f;
-                g_app.needsImmediateRedraw = true;
             }
         }
 
-        auto now = std::chrono::steady_clock::now();
-        double elapsedMs = std::chrono::duration<double, std::milli>(now - prevFrame).count();
+        if (g_app.cfg.showOverlay) {
+            if (g_app.cfg.renderFps > 0) {
+                double targetMs = 1000.0 / (double)std::clamp(g_app.cfg.renderFps, 10, 144);
+                double elapsedMs = dt * 1000.0;
+                if (elapsedMs < targetMs) {
+                    DWORD waitMs = (DWORD)std::clamp(targetMs - elapsedMs, 1.0, 100.0);
+                    MsgWaitForMultipleObjects(0, nullptr, FALSE, waitMs, QS_ALLINPUT);
+                    prevFrame = now - std::chrono::microseconds((long long)(elapsedMs * 1000.0));
+                    continue;
+                }
+            }
 
-        bool isMoving = g_app.dragging || g_app.resizing || (std::fabs(g_app.phys.hideVel) > 0.01f);
-        bool isActive = g_app.dragging || g_app.resizing || g_app.phys.IsAnimating() || g_app.renderer.IsColorAdapting();
+            g_app.phys.Step(dt);
+            g_app.ApplyWindowLayout(false);
 
-        // Adaptive frame pacing:
-        // - 60 FPS (16ms) while dragging, resizing, hovering, or jelly-bouncing
-        // - 30 FPS (33ms) while content behind the glass is actively changing
-        // - 15 FPS (66ms) when idle on static desktop (gentle shimmer, <0.3% CPU/GPU)
-        // -  4 FPS (250ms) when tucked at screen edge
-        double targetMs = isActive ? 16.0 : (g_app.isTucked ? 250.0 : (lastBackdropChanged ? 33.0 : 66.0));
-        // Even on rapid 1000Hz mouse input, cap at 120Hz (8ms) so we never flood DWM
-        double minCapMs = g_app.needsImmediateRedraw ? 8.0 : targetMs;
-
-        if (elapsedMs < minCapMs) {
-            DWORD waitMs = (DWORD)std::clamp(minCapMs - elapsedMs, 1.0, 250.0);
-            MsgWaitForMultipleObjects(0, nullptr, FALSE, waitMs, QS_ALLINPUT);
-            continue;
+            auto snap = g_app.metrics.GetSnapshot();
+            g_app.renderer.Render(
+                g_app.cfg, snap, g_app.phys,
+                g_app.curWinX, g_app.curWinY,
+                g_app.glassW, g_app.glassH,
+                g_app.dpi,
+                g_app.mouseLocalX, g_app.mouseLocalY,
+                timeSec,
+                g_app.isTucked,
+                g_app.dockEdge
+            );
+        } else {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, 30, QS_ALLINPUT);
         }
 
-        float dt = (float)std::clamp(elapsedMs / 1000.0, 0.001, 0.05);
-        float timeSec = std::chrono::duration<float>(now - startTime).count();
-        prevFrame = now;
-        g_app.needsImmediateRedraw = false;
-
-        g_app.phys.Step(dt);
-        g_app.ApplyWindowLayout(false);
-
-        lastBackdropChanged = g_app.renderer.Render(
-            g_app.cfg, g_app.cachedSnap, g_app.phys,
-            g_app.curWinX, g_app.curWinY,
-            g_app.glassW, g_app.glassH,
-            g_app.dpi,
-            g_app.mouseLocalX, g_app.mouseLocalY,
-            timeSec,
-            g_app.isTucked,
-            g_app.dockEdge,
-            isMoving
-        );
+        ULONGLONG tick = GetTickCount64();
+        ULONGLONG dashInterval = (ULONGLONG)std::clamp(g_app.cfg.sampleIntervalMs, 250, 3000);
+        if (tick - lastDashRefresh >= dashInterval) {
+            lastDashRefresh = tick;
+            g_app.dashboard.TickRefresh();
+        }
     }
 
     Shell_NotifyIconW(NIM_DELETE, &g_app.nid);

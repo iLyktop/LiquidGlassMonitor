@@ -1,40 +1,34 @@
 #pragma once
 
 // HLSL Vertex & Pixel Shaders for Real-Time iOS-style Liquid Glass Refraction
-// v2.0: Fixes rectangular dark background shadow artifact by removing wide exponential tail
-//       and adding optional tightly-bounded Gaussian contact shadow + refined dark-glass lift.
+// Fixed: Zero rectangular outer shadow patch! Strictly bounded crisp edge with optional micro-rim.
 
 static const char* LIQUID_GLASS_HLSL = R"(
 cbuffer GlassParams : register(b0) {
-    float2 uCanvasSize;     // Full padded window size in pixels
-    float2 uGlassSize;      // Glass body size in pixels
-    float2 uGlassCenter;    // Glass center inside canvas (pixels)
-    float  uRadius;         // Corner radius (pixels)
-    float  uDpi;            // DPI scale
+    float2 uCanvasSize;
+    float2 uGlassSize;
+    float2 uGlassCenter;
+    float  uRadius;
+    float  uDpi;
 
-    float  uStrength;       // Refraction strength (0..120)
-    float  uTransparency;   // 0=frosted, 1=clear
-    float  uTime;           // Seconds
-    float  uIsDark;         // 0..1 smooth adaptive darkness
+    float  uStrength;
+    float  uTransparency;
+    float  uTime;
+    float  uIsDark;
 
-    float2 uMouse;          // Mouse pos in glass-local coords (pixels)
-    float  uHover;          // 0..1
-    float  uPress;          // 0..1
+    float2 uMouse;
+    float  uHover;
+    float  uPress;
 
-    float2 uRipplePos;      // Ripple origin in glass-local coords
-    float  uRippleRadius;   // Ripple radius in pixels
-    float  uRippleAlpha;    // 0..1
+    float2 uRipplePos;
+    float  uRippleRadius;
+    float  uRippleAlpha;
 
-    float2 uScale;          // Jelly scaleX, scaleY
-    float2 uSkew;           // Jelly skewX, skewY (radians)
+    float2 uScale;
+    float2 uSkew;
 
-    float2 uOffset;         // Jelly offsetX, offsetY (pixels)
-    float2 uTexSize;        // Backdrop texture size (matches uCanvasSize)
-
-    float  uEnableShadow;   // 0 = crystal clean zero shadow, 1 = tight soft Gaussian contact shadow
-    float  uPad0;
-    float  uPad1;
-    float  uPad2;
+    float2 uOffset;
+    float2 uTexSize;
 };
 
 Texture2D uBackdrop : register(t0);
@@ -100,23 +94,9 @@ float4 PSMain(VSOut inp) : SV_TARGET {
     float dpi = max(uDpi, 1.0);
     float cov = clamp(0.5 - sd * dpi, 0.0, 1.0);
 
-    // Optional tight Gaussian contact shadow: strictly zero beyond 16px (never bleeds to window edge!)
-    float shadowAlpha = 0.0;
-    if (uEnableShadow > 0.5) {
-        float2 sq = q - float2(0.0, 3.0 * dpi);
-        float sdShadow = lg_sdb(sq, h, rd);
-        float d = max(sdShadow, 0.0);
-        float maxRange = 16.0 * dpi;
-        if (d < maxRange) {
-            float fade = lg_sstep(maxRange, 0.0, d);
-            float sigma = 5.5 * dpi;
-            shadowAlpha = exp(-(d * d) / (2.0 * sigma * sigma)) * fade * 0.16 * (1.0 - cov);
-        }
-    }
-
+    // Strictly bounded 0-bleed pixel alpha outside the glass body (no muddy rectangular shadow!)
     if (cov <= 0.001) {
-        if (shadowAlpha <= 0.002) return float4(0.0, 0.0, 0.0, 0.0);
-        return float4(0.0, 0.0, 0.0, shadowAlpha);
+        return float4(0.0, 0.0, 0.0, 0.0);
     }
 
     // Surface normal & optical bevel normal
@@ -189,19 +169,17 @@ float4 PSMain(VSOut inp) : SV_TARGET {
         col = lerp(col, blurCol, clamp(frost * 0.95, 0.0, 0.92));
     }
 
-    float satBoost = lerp(1.18, 1.48, uTransparency);
-    float brightLift = lerp(1.02, 1.06, uTransparency);
+    float satBoost = lerp(1.18, 1.50, uTransparency);
+    float brightLift = lerp(1.01, 1.06, uTransparency);
     col = clamp(lg_sat(col, satBoost) * brightLift, 0.0, 1.0);
 
-    // Refined adaptive glass tint: slight frosted lift on pitch-black backgrounds so glass separates cleanly
-    float3 darkTint = float3(0.10, 0.14, 0.24);
+    // Adaptive glass base tint (crisp dark sapphire glass on dark bg, luminous pearl on light bg)
+    float3 darkTint = float3(0.08, 0.12, 0.22);
     float3 lightTint = float3(0.96, 0.98, 1.00);
     float3 baseTint = lerp(lightTint, darkTint, uIsDark);
-    float minDarkAlpha = lerp(0.05, 0.14, uIsDark);
-    float baseAlpha = lerp(0.36, minDarkAlpha, clamp(uTransparency * 1.02, 0.0, 1.0));
+    float baseAlpha = lerp(0.40, 0.10, clamp(uTransparency * 1.02, 0.0, 1.0));
     col = lerp(col, baseTint, baseAlpha);
 
-    // Specular highlights & shimmering liquid rim
     float bevelMask = pow(1.0 - u, 1.50);
     float rimScale = clamp(minDim / (96.0 * dpi), 0.30, 1.0);
     float mouseBoost = 0.04 + 0.18 * uHover + 0.14 * uPress;
@@ -212,35 +190,34 @@ float4 PSMain(VSOut inp) : SV_TARGET {
     float A = 1.0 - (1.0 - mouseGlow) * (1.0 - topGlow);
 
     float tEdge = lg_sstep(-0.05, 0.05, abs(n.y) - abs(n.x));
-    float shimmer = 0.13 * pow(0.5 + 0.5 * sin(dirPhase * 1.6 - uTime * 1.15), 3.0);
-    float borderWeight = lerp(0.34, n.y < 0.0 ? 0.84 : 0.16, tEdge) + shimmer + 0.18 * uHover;
-    float borderMask = clamp((sd + 1.25 * dpi) * dpi + 0.5, 0.0, 1.0);
-    A = 1.0 - (1.0 - A) * (1.0 - clamp(borderWeight, 0.0, 0.95) * borderMask);
+    float shimmer = 0.14 * pow(0.5 + 0.5 * sin(dirPhase * 1.6 - uTime * 1.15), 3.0);
+    float borderWeight = lerp(0.36, n.y < 0.0 ? 0.85 : 0.18, tEdge) + shimmer + 0.18 * uHover;
+    float borderMask = clamp((sd + 1.30 * dpi) * dpi + 0.5, 0.0, 1.0);
+    A = 1.0 - (1.0 - A) * (1.0 - clamp(borderWeight, 0.0, 0.96) * borderMask);
 
     float ip = clamp((-1.0 * dpi - sd) * dpi + 0.5, 0.0, 1.0);
     if (ip > 0.001) {
-        float innerStrength = lerp(0.42, 0.72, uTransparency);
+        float innerStrength = lerp(0.45, 0.74, uTransparency);
         float sTop = 6.5 * rimScale * dpi;
         float sBot = 5.5 * rimScale * dpi;
         A = 1.0 - (1.0 - A)
             * (1.0 - ip * lg_ins(q, h, rd, float2(1.0, 1.0) * dpi, 0.0, 0.5 * dpi, 0.48 * innerStrength))
-            * (1.0 - ip * lg_ins(q, h, rd, float2(-1.0, -1.0) * dpi, 0.0, 0.5 * dpi, 0.12 * innerStrength))
+            * (1.0 - ip * lg_ins(q, h, rd, float2(-1.0, -1.0) * dpi, 0.0, 0.5 * dpi, 0.14 * innerStrength))
             * (1.0 - ip * bevelMask * lg_ins(q, h, rd, float2(0.0, sTop), -sTop * 0.75, max(sTop * 0.85, 1.5), 0.24 * innerStrength))
             * (1.0 - ip * bevelMask * lg_ins(q, h, rd, float2(0.0, -sBot), -sBot * 0.75, max(sBot * 0.85, 1.5), 0.14 * innerStrength));
     }
 
-    A = clamp(A + rippleSpec * 1.15, 0.0, 0.94);
+    A = clamp(A + rippleSpec * 1.15, 0.0, 0.95);
 
     float3 specDark = lerp(float3(1.0, 1.0, 1.0), float3(0.84, 0.93, 1.0), 0.28 * (1.0 - u));
     float3 specColor = lerp(float3(1.0, 1.0, 1.0), specDark, uIsDark);
     float specScale = lerp(0.56, 0.86, uIsDark);
     col = lerp(col, specColor, A * specScale);
 
-    float lightRim = (1.0 - uIsDark) * borderMask * 0.18;
-    col = lerp(col, float3(0.15, 0.20, 0.30), lightRim);
+    // Subtle crisp hairline rim on bright backgrounds so glass stays clear on pure white
+    float lightRim = (1.0 - uIsDark) * borderMask * 0.20;
+    col = lerp(col, float3(0.14, 0.18, 0.28), lightRim);
 
-    float outAlpha = cov + shadowAlpha;
-    float3 premul = col * cov;
-    return float4(premul, clamp(outAlpha, 0.0, 1.0));
+    return float4(col * cov, cov);
 }
 )";

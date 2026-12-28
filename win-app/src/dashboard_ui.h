@@ -1,98 +1,111 @@
 #pragma once
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <windowsx.h>
+#include <shellapi.h>
 #include <dwmapi.h>
 #include <d2d1.h>
 #include <dwrite.h>
-
 #include <string>
 #include <vector>
 #include <functional>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-
 #include "config.h"
 #include "metrics.h"
 #include "hardware_info.h"
 
-#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
-#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
-#endif
-#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
-#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#ifndef WM_DPICHANGED
+#define WM_DPICHANGED 0x02E0
 #endif
 
+// Modern Dark-Glass Direct2D Dashboard Window (Per-Monitor DPI Aware, 1:1 Hit-Testing, Resizable & Scrollable)
 class DashboardWindow {
 public:
     using OnChangedCb = std::function<void(bool shapeChanged)>;
-    using OnSimpleCb = std::function<void()>;
+    using OnExitCb = std::function<void()>;
 
-    void Show(HINSTANCE hInst, HWND owner, AppConfig* cfg, SystemMetrics* metrics,
-              OnChangedCb onChanged, OnSimpleCb onResetPos, OnSimpleCb onHideToTray, OnSimpleCb onExit,
-              int initialTab = 0) {
-        hInst_ = hInst;
+    void Show(HINSTANCE hInst, AppConfig* cfg, SystemMetrics* metrics, OnChangedCb onChanged, OnExitCb onExit) {
         cfg_ = cfg;
         metrics_ = metrics;
-        onChanged_ = std::move(onChanged);
-        onResetPos_ = std::move(onResetPos);
-        onHideToTray_ = std::move(onHideToTray);
-        onExit_ = std::move(onExit);
-        activeTab_ = std::clamp(initialTab, 0, 2);
-        scrollY_ = 0.0f;
-
-        if (!hwLoaded_) {
-            hwReport_ = HardwareInspector::ReadAll();
-            hwLoaded_ = true;
-        }
+        onChanged_ = onChanged;
+        onExit_ = onExit;
+        hw_ = WindowsHardwareInventory::Collect();
 
         if (hwnd_ && IsWindow(hwnd_)) {
-            SyncChildEditVisibility();
-            ShowWindow(hwnd_, SW_SHOWNORMAL);
+            ShowWindow(hwnd_, SW_SHOW);
+            if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
             SetForegroundWindow(hwnd_);
             InvalidateRect(hwnd_, nullptr, FALSE);
             return;
         }
 
-        static bool registered = false;
-        if (!registered) {
-            WNDCLASSEXW wc{ sizeof(WNDCLASSEXW) };
+        static bool reg = false;
+        if (!reg) {
+            WNDCLASSEXW wc{};
+            wc.cbSize = sizeof(wc);
             wc.style = CS_HREDRAW | CS_VREDRAW;
             wc.lpfnWndProc = WndProc;
             wc.hInstance = hInst;
-            wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(101));
-            wc.hIconSm = LoadIconW(hInst, MAKEINTRESOURCEW(101));
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             wc.lpszClassName = L"LiquidGlassDashboardWnd";
             RegisterClassExW(&wc);
-            registered = true;
+            reg = true;
         }
 
-        int w = 880, h = 650;
-        int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
-        int sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+        // Determine monitor work area & DPI at cursor so window opens at exact right physical size
+        POINT pt{};
+        GetCursorPos(&pt);
+        HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi{};
+        mi.cbSize = sizeof(mi);
+        GetMonitorInfoW(mon, &mi);
+        RECT wa = mi.rcWork;
+
+        UINT initDpi = QuerySystemOrMonitorDpi(mon);
+        dpi_ = (float)initDpi;
+        dpiScale_ = std::max(1.0f, dpi_ / 96.0f);
+
+        // Target logical client size: 940 x 660 DIPs
+        DWORD style = WS_OVERLAPPEDWINDOW;
+        RECT rcClient = { 0, 0, (LONG)std::round(940.0f * dpiScale_), (LONG)std::round(660.0f * dpiScale_) };
+        AdjustWindowRectForDpiCompat(&rcClient, style, 0, initDpi);
+        int w = rcClient.right - rcClient.left;
+        int h = rcClient.bottom - rcClient.top;
+
+        // Clamp to 92% of monitor work area so it never clips off-screen on high-DPI laptops
+        int maxW = (int)((wa.right - wa.left) * 0.92f);
+        int maxH = (int)((wa.bottom - wa.top) * 0.92f);
+        if (w > maxW) w = maxW;
+        if (h > maxH) h = maxH;
+
+        int sx = wa.left + ((wa.right - wa.left) - w) / 2;
+        int sy = wa.top + ((wa.bottom - wa.top) - h) / 2;
 
         hwnd_ = CreateWindowExW(
-            0, L"LiquidGlassDashboardWnd", L"LiquidGlass Monitor · 硬件信息与控制中心",
-            WS_OVERLAPPEDWINDOW,
-            sx, sy, w, h, nullptr, nullptr, hInst, this
+            0, L"LiquidGlassDashboardWnd", L"iLyk LiquidGlass Monitor — 硬件中心与悬浮定制",
+            style, sx, sy, w, h, nullptr, nullptr, hInst, this
         );
-        if (!hwnd_) return;
 
+        // Refresh exact window DPI after creation
+        UpdateDpiFromWindow();
+
+        // Enable Windows 10/11 immersive dark title bar
         BOOL dark = TRUE;
-        DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-        DWORD cornerPref = 2; // DWMWCP_ROUND
-        DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &cornerPref, sizeof(cornerPref));
+        DwmSetWindowAttribute(hwnd_, 20, &dark, sizeof(dark));
 
-        ShowWindow(hwnd_, SW_SHOWNORMAL);
+        ShowWindow(hwnd_, SW_SHOW);
         UpdateWindow(hwnd_);
-        SetForegroundWindow(hwnd_);
     }
-
-    bool IsVisible() const { return hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_); }
 
     void Hide() {
         if (hwnd_ && IsWindow(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
@@ -103,729 +116,800 @@ public:
         hwnd_ = nullptr;
     }
 
-    void RefreshIfVisible() {
-        if (IsVisible()) InvalidateRect(hwnd_, nullptr, FALSE);
+    bool IsVisible() const {
+        return hwnd_ && IsWindow(hwnd_) && IsWindowVisible(hwnd_);
+    }
+
+    void TickRefresh() {
+        if (IsVisible()) {
+            InvalidateRect(hwnd_, nullptr, FALSE);
+        }
     }
 
 private:
-    enum ActionKind {
-        ACT_NONE = 0,
-        ACT_TAB,
-        ACT_COPY_HW,
-        ACT_REFRESH_HW,
-        ACT_SHAPE,
-        ACT_THEME,
-        ACT_OUTLINE,
-        ACT_SLIDER,
-        ACT_TOGGLE,
-        ACT_ADD_CUSTOM,
-        ACT_DEL_CUSTOM,
-        ACT_CLOSE_MODE,
-        ACT_RESET_POS,
-        ACT_EXIT
+    struct HitBox {
+        D2D1_RECT_F rect; // Always in DIPs
+        int actionId;
+        int param;
+        bool inContentArea;
     };
 
-    struct HitRect {
-        D2D1_RECT_F rect;
-        ActionKind kind;
-        int param;
+    struct SliderBox {
+        D2D1_RECT_F track; // Always in DIPs
+        int sliderId; // 1=scale, 2=trans, 3=refract
+    };
+
+    enum ActionId {
+        ACT_TAB = 1,
+        ACT_COPY_HW,
+        ACT_REFRESH_HW,
+        ACT_SET_SHAPE,
+        ACT_SET_THEME,
+        ACT_TOGGLE_OUTLINE,
+        ACT_TOGGLE_OVERLAY,
+        ACT_TOGGLE_TOPMOST,
+        ACT_TOGGLE_AUTOHIDE,
+        ACT_TOGGLE_CLOSE_TRAY,
+        ACT_TOGGLE_AUTOSTART,
+        ACT_TOGGLE_MOD,
+        ACT_ADD_CUSTOM,
+        ACT_DEL_CUSTOM,
+        ACT_OPEN_WEBSITE,
+        ACT_OPEN_GITHUB,
+        ACT_EXIT_APP
     };
 
     HWND hwnd_ = nullptr;
-    HINSTANCE hInst_ = nullptr;
     AppConfig* cfg_ = nullptr;
     SystemMetrics* metrics_ = nullptr;
     OnChangedCb onChanged_;
-    OnSimpleCb onResetPos_;
-    OnSimpleCb onHideToTray_;
-    OnSimpleCb onExit_;
+    OnExitCb onExit_;
+    WindowsHardwareInventory hw_;
 
-    PcHardwareReport hwReport_;
-    bool hwLoaded_ = false;
-    int activeTab_ = 0; // 0=Hardware, 1=Overlay, 2=General
-    float scrollY_ = 0.0f;
-    float maxScrollY_ = 0.0f;
-    float dpi_ = 1.0f;
+    float dpi_ = 96.0f;
+    float dpiScale_ = 1.0f;
+    float lastSideW_ = 196.0f;
+    float lastViewH_ = 640.0f;
 
-    int activeSlider_ = -1; // 0=scale, 1=trans, 2=refract
-    D2D1_RECT_F sliderRects_[3]{};
-    std::vector<HitRect> hits_;
-    int hoverIdx_ = -1;
-
-    ULONGLONG toastExpireTick_ = 0;
-    std::wstring toastMsg_;
-
-    // Native child edit inputs only for Tab 1 custom module & ping host
-    HWND hEditPing_ = nullptr;
-    HWND hEditCName_ = nullptr;
-    HWND hEditCCmd_ = nullptr;
-    HWND hEditCUnit_ = nullptr;
-    HFONT editFont_ = nullptr;
-    HBRUSH editBgBrush_ = nullptr;
-
-    // D2D1 + DWrite
-    ID2D1Factory* d2dFac_ = nullptr;
+    ID2D1Factory* d2dFactory_ = nullptr;
     ID2D1HwndRenderTarget* rt_ = nullptr;
-    ID2D1SolidColorBrush* brush_ = nullptr;
-    IDWriteFactory* dw_ = nullptr;
-    IDWriteTextFormat *fHero_ = nullptr, *fTitle_ = nullptr, *fSection_ = nullptr,
-                      *fBody_ = nullptr, *fSmall_ = nullptr, *fMono_ = nullptr, *fBigNum_ = nullptr;
+    IDWriteFactory* dwrite_ = nullptr;
+    IDWriteTextFormat* fH1_ = nullptr;
+    IDWriteTextFormat* fH2_ = nullptr;
+    IDWriteTextFormat* fBody_ = nullptr;
+    IDWriteTextFormat* fBold_ = nullptr;
+    IDWriteTextFormat* fSmall_ = nullptr;
+    IDWriteTextFormat* fCenter_ = nullptr;
 
-    template<typename T> static void SR(T*& p) { if (p) { p->Release(); p = nullptr; } }
+    // Native child edits for Custom Module tab (only shown on Tab 2)
+    HWND hEditName_ = nullptr;
+    HWND hEditUnit_ = nullptr;
+    HWND hEditCmd_ = nullptr;
+    HFONT uiFont_ = nullptr;
+    RECT lastEditNameRc_{};
+    RECT lastEditUnitRc_{};
+    RECT lastEditCmdRc_{};
+
+    int activeTab_ = 0; // 0=硬件总览, 1=悬浮定制, 2=监控与自定义
+    float scrollY_ = 0.0f;
+    float maxScroll_ = 0.0f;
+    int draggingSlider_ = 0;
+    bool hoverInteractive_ = false;
+    std::wstring toastMsg_;
+    ULONGLONG toastUntil_ = 0;
+
+    std::vector<HitBox> hits_;
+    std::vector<SliderBox> sliders_;
+
+    template<typename T>
+    static void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
+
+    static UINT QuerySystemOrMonitorDpi(HMONITOR mon) {
+        HMODULE shcore = LoadLibraryW(L"shcore.dll");
+        if (shcore) {
+            using GetDpiForMonitorFn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+            auto fn = (GetDpiForMonitorFn)GetProcAddress(shcore, "GetDpiForMonitor");
+            UINT dx = 96, dy = 96;
+            if (fn && SUCCEEDED(fn(mon, 0 /*MDT_EFFECTIVE_DPI*/, &dx, &dy)) && dx >= 96) {
+                FreeLibrary(shcore);
+                return dx;
+            }
+            FreeLibrary(shcore);
+        }
+        HDC dc = GetDC(nullptr);
+        UINT d = dc ? (UINT)GetDeviceCaps(dc, LOGPIXELSX) : 96;
+        if (dc) ReleaseDC(nullptr, dc);
+        return std::max<UINT>(96, d);
+    }
+
+    static void AdjustWindowRectForDpiCompat(RECT* rc, DWORD style, DWORD exStyle, UINT dpi) {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        using AdjustFn = BOOL(WINAPI*)(LPRECT, DWORD, BOOL, DWORD, UINT);
+        auto fn = (AdjustFn)GetProcAddress(u32, "AdjustWindowRectExForDpi");
+        if (fn) {
+            fn(rc, style, FALSE, exStyle, dpi);
+        } else {
+            AdjustWindowRectEx(rc, style, FALSE, exStyle);
+        }
+    }
+
+    void UpdateDpiFromWindow() {
+        if (!hwnd_) return;
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+        auto fn = (GetDpiForWindowFn)GetProcAddress(u32, "GetDpiForWindow");
+        UINT d = fn ? fn(hwnd_) : 96;
+        if (d < 96) d = 96;
+        dpi_ = (float)d;
+        dpiScale_ = dpi_ / 96.0f;
+        if (rt_) {
+            rt_->SetDpi(dpi_, dpi_);
+        }
+        RebuildEditFont();
+    }
+
+    void RebuildEditFont() {
+        if (uiFont_) { DeleteObject(uiFont_); uiFont_ = nullptr; }
+        int pxH = -(int)std::round(13.5f * dpiScale_);
+        uiFont_ = CreateFontW(pxH, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
+        if (hEditName_) SendMessageW(hEditName_, WM_SETFONT, (WPARAM)uiFont_, TRUE);
+        if (hEditUnit_) SendMessageW(hEditUnit_, WM_SETFONT, (WPARAM)uiFont_, TRUE);
+        if (hEditCmd_)  SendMessageW(hEditCmd_,  WM_SETFONT, (WPARAM)uiFont_, TRUE);
+    }
 
     void InitGraphics() {
-        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2dFac_);
-        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&dw_);
-        auto mk = [&](float sz, DWRITE_FONT_WEIGHT w, IDWriteTextFormat** out, const wchar_t* face = L"Microsoft YaHei UI") {
-            dw_->CreateTextFormat(face, nullptr, w, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, sz, L"zh-CN", out);
+        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2dFactory_);
+        DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&dwrite_);
+
+        auto mk = [&](float sz, DWRITE_FONT_WEIGHT w, IDWriteTextFormat** out, DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING) {
+            dwrite_->CreateTextFormat(L"Microsoft YaHei UI", nullptr, w, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, sz, L"zh-CN", out);
             if (*out) {
+                (*out)->SetTextAlignment(al);
                 (*out)->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
                 (*out)->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
             }
         };
-        mk(19.0f, DWRITE_FONT_WEIGHT_BOLD, &fHero_);
-        mk(14.5f, DWRITE_FONT_WEIGHT_BOLD, &fTitle_);
-        mk(13.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, &fSection_);
-        mk(12.2f, DWRITE_FONT_WEIGHT_NORMAL, &fBody_);
+        mk(19.0f, DWRITE_FONT_WEIGHT_BOLD, &fH1_);
+        mk(14.0f, DWRITE_FONT_WEIGHT_SEMI_BOLD, &fH2_);
+        mk(12.5f, DWRITE_FONT_WEIGHT_NORMAL, &fBody_);
+        mk(13.0f, DWRITE_FONT_WEIGHT_BOLD, &fBold_);
         mk(11.0f, DWRITE_FONT_WEIGHT_NORMAL, &fSmall_);
-        mk(11.8f, DWRITE_FONT_WEIGHT_SEMI_BOLD, &fMono_, L"Consolas");
-        mk(21.0f, DWRITE_FONT_WEIGHT_BOLD, &fBigNum_);
+        mk(12.5f, DWRITE_FONT_WEIGHT_SEMI_BOLD, &fCenter_, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-        editFont_ = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Microsoft YaHei UI");
-        editBgBrush_ = CreateSolidBrush(RGB(15, 23, 42));
-
-        auto mkEdit = [&](const wchar_t* defText, int id) {
-            HWND e = CreateWindowExW(0, L"EDIT", defText, WS_CHILD | WS_BORDER | ES_AUTOHSCROLL,
-                0, 0, 120, 24, hwnd_, (HMENU)(INT_PTR)id, hInst_, nullptr);
-            SendMessageW(e, WM_SETFONT, (WPARAM)editFont_, TRUE);
-            return e;
-        };
-        hEditPing_  = mkEdit(cfg_ ? cfg_->pingHost.c_str() : L"223.5.5.5", 4001);
-        hEditCName_ = mkEdit(L"", 4002);
-        hEditCCmd_  = mkEdit(L"", 4003);
-        hEditCUnit_ = mkEdit(L"", 4004);
-        SyncChildEditVisibility();
+        hEditName_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 100, 24, hwnd_, nullptr, nullptr, nullptr);
+        hEditUnit_ = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 70, 24, hwnd_, nullptr, nullptr, nullptr);
+        hEditCmd_  = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 300, 24, hwnd_, nullptr, nullptr, nullptr);
+        RebuildEditFont();
+        SendMessageW(hEditName_, EM_SETCUEBANNER, FALSE, (LPARAM)L"名称 如: 显卡温度");
+        SendMessageW(hEditUnit_, EM_SETCUEBANNER, FALSE, (LPARAM)L"单位 如: °C");
+        SendMessageW(hEditCmd_,  EM_SETCUEBANNER, FALSE, (LPARAM)L"CMD/PowerShell 命令 如: nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader");
+        UpdateChildEditsVisibility();
     }
 
-    void ReleaseGraphics() {
-        SR(brush_);
-        SR(rt_);
-        SR(fHero_); SR(fTitle_); SR(fSection_); SR(fBody_); SR(fSmall_); SR(fMono_); SR(fBigNum_);
-        SR(dw_); SR(d2dFac_);
-        if (editFont_) { DeleteObject(editFont_); editFont_ = nullptr; }
-        if (editBgBrush_) { DeleteObject(editBgBrush_); editBgBrush_ = nullptr; }
-    }
-
-    void EnsureTarget() {
-        if (rt_ || !d2dFac_ || !hwnd_) return;
+    void EnsureRT() {
+        if (rt_) return;
         RECT rc{};
         GetClientRect(hwnd_, &rc);
-        UINT w = (UINT)std::max(1L, rc.right - rc.left);
-        UINT h = (UINT)std::max(1L, rc.bottom - rc.top);
-        d2dFac_->CreateHwndRenderTarget(
-            D2D1::RenderTargetProperties(),
-            D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(w, h)),
+        UINT pw = std::max<UINT>(1, (UINT)(rc.right - rc.left));
+        UINT ph = std::max<UINT>(1, (UINT)(rc.bottom - rc.top));
+        D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            D2D1::PixelFormat(DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_PREMULTIPLIED),
+            dpi_, dpi_
+        );
+        d2dFactory_->CreateHwndRenderTarget(
+            props,
+            D2D1::HwndRenderTargetProperties(hwnd_, D2D1::SizeU(pw, ph)),
             &rt_
         );
         if (rt_) {
+            rt_->SetDpi(dpi_, dpi_);
             rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-            rt_->SetDpi(96.0f, 96.0f);
-            rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush_);
         }
     }
 
-    void SyncChildEditVisibility() {
-        bool show = (activeTab_ == 1);
-        ShowWindow(hEditPing_, show ? SW_SHOW : SW_HIDE);
-        ShowWindow(hEditCName_, show ? SW_SHOW : SW_HIDE);
-        ShowWindow(hEditCCmd_, show ? SW_SHOW : SW_HIDE);
-        ShowWindow(hEditCUnit_, show ? SW_SHOW : SW_HIDE);
+    void UpdateChildEditsVisibility() {
+        int show = (activeTab_ == 2) ? SW_SHOW : SW_HIDE;
+        if (hEditName_) ShowWindow(hEditName_, show);
+        if (hEditUnit_) ShowWindow(hEditUnit_, show);
+        if (hEditCmd_)  ShowWindow(hEditCmd_, show);
     }
 
-    void FillRR(D2D1_RECT_F r, float rad, D2D1_COLOR_F col) {
-        if (!brush_) return;
-        brush_->SetColor(col);
-        rt_->FillRoundedRectangle(D2D1::RoundedRect(r, rad, rad), brush_);
-    }
-
-    void DrawRR(D2D1_RECT_F r, float rad, D2D1_COLOR_F col, float sw = 1.0f) {
-        if (!brush_) return;
-        brush_->SetColor(col);
-        rt_->DrawRoundedRectangle(D2D1::RoundedRect(r, rad, rad), brush_, sw);
-    }
-
-    void DrawTxt(const std::wstring& s, IDWriteTextFormat* fmt, D2D1_RECT_F r, D2D1_COLOR_F col,
-                 DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING) {
-        if (!fmt || !brush_ || s.empty()) return;
-        fmt->SetTextAlignment(align);
-        brush_->SetColor(col);
-        rt_->DrawTextW(s.c_str(), (UINT32)s.size(), fmt, r, brush_, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-        fmt->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
-    }
-
-    void DrawCard(D2D1_RECT_F r) {
-        FillRR(r, 12.0f, D2D1::ColorF(0.09f, 0.13f, 0.21f, 1.0f));
-        DrawRR(r, 12.0f, D2D1::ColorF(0.18f, 0.25f, 0.37f, 0.9f), 1.0f);
-    }
-
-    void DrawKVRow(float x, float y, float w, const std::wstring& k, const std::wstring& v, D2D1_COLOR_F vCol = D2D1::ColorF(0.93f, 0.96f, 1.0f, 1.0f)) {
-        DrawTxt(k, fSmall_, D2D1::RectF(x, y, x + 115.0f, y + 22.0f), D2D1::ColorF(0.58f, 0.66f, 0.78f, 1.0f));
-        DrawTxt(v.empty() ? L"--" : v, fBody_, D2D1::RectF(x + 118.0f, y, x + w, y + 22.0f), vCol);
-    }
-
-    void DrawPillButton(D2D1_RECT_F r, const std::wstring& label, bool selected, ActionKind kind, int param,
-                        D2D1_COLOR_F accent = D2D1::ColorF(0.22f, 0.74f, 0.97f, 1.0f)) {
-        int idx = (int)hits_.size();
-        hits_.push_back({ r, kind, param });
-        bool hov = (idx == hoverIdx_);
-
-        D2D1_COLOR_F bg = selected
-            ? D2D1::ColorF(accent.r * 0.24f, accent.g * 0.24f, accent.b * 0.30f, 1.0f)
-            : (hov ? D2D1::ColorF(0.15f, 0.21f, 0.32f, 1.0f) : D2D1::ColorF(0.11f, 0.16f, 0.25f, 1.0f));
-        D2D1_COLOR_F bd = selected ? accent : D2D1::ColorF(0.22f, 0.30f, 0.43f, 0.9f);
-        FillRR(r, 8.0f, bg);
-        DrawRR(r, 8.0f, bd, selected ? 1.5f : 1.0f);
-        DrawTxt(label, fSmall_, r, selected ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0.82f, 0.87f, 0.95f, 1.0f), DWRITE_TEXT_ALIGNMENT_CENTER);
-    }
-
-    void DrawToggleRow(float x, float y, float w, const std::wstring& label, bool on, int toggleId) {
-        D2D1_RECT_F rowR = D2D1::RectF(x, y, x + w, y + 32.0f);
-        int idx = (int)hits_.size();
-        hits_.push_back({ rowR, ACT_TOGGLE, toggleId });
-        if (idx == hoverIdx_) FillRR(rowR, 8.0f, D2D1::ColorF(0.13f, 0.19f, 0.29f, 0.7f));
-
-        DrawTxt(label, fBody_, D2D1::RectF(x + 6.0f, y, x + w - 54.0f, y + 32.0f), D2D1::ColorF(0.88f, 0.92f, 0.98f, 1.0f));
-        D2D1_RECT_F sw = D2D1::RectF(x + w - 46.0f, y + 6.0f, x + w - 6.0f, y + 26.0f);
-        FillRR(sw, 10.0f, on ? D2D1::ColorF(0.14f, 0.66f, 0.94f, 1.0f) : D2D1::ColorF(0.20f, 0.26f, 0.36f, 1.0f));
-        float knobX = on ? (sw.right - 10.0f) : (sw.left + 10.0f);
-        ID2D1SolidColorBrush* br = nullptr;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, (sw.top + sw.bottom) * 0.5f), 7.5f, 7.5f), br);
-            br->Release();
+    void PlaceEditDip(HWND hEdit, RECT& lastRc, float dipX, float dipY, float dipW, float dipH, float viewH) {
+        if (!hEdit) return;
+        bool visible = (activeTab_ == 2) && (dipY + dipH > 8.0f) && (dipY < viewH - 8.0f);
+        if (!visible) {
+            if (IsWindowVisible(hEdit)) ShowWindow(hEdit, SW_HIDE);
+            return;
         }
-    }
-
-    void DrawSlider(int slot, float x, float y, float w, const std::wstring& label, float ratio, const std::wstring& valStr) {
-        DrawTxt(label, fBody_, D2D1::RectF(x, y, x + 108.0f, y + 26.0f), D2D1::ColorF(0.82f, 0.88f, 0.96f, 1.0f));
-        D2D1_RECT_F tr = D2D1::RectF(x + 114.0f, y + 10.0f, x + w - 64.0f, y + 16.0f);
-        sliderRects_[slot] = D2D1::RectF(tr.left - 8.0f, y, tr.right + 8.0f, y + 26.0f);
-        hits_.push_back({ sliderRects_[slot], ACT_SLIDER, slot });
-
-        FillRR(tr, 3.0f, D2D1::ColorF(0.18f, 0.25f, 0.37f, 1.0f));
-        float fillW = std::max(6.0f, (tr.right - tr.left) * std::clamp(ratio, 0.0f, 1.0f));
-        FillRR(D2D1::RectF(tr.left, tr.top, tr.left + fillW, tr.bottom), 3.0f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 1.0f));
-
-        ID2D1SolidColorBrush* br = nullptr;
-        if (SUCCEEDED(rt_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &br)) && br) {
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(tr.left + fillW, (tr.top + tr.bottom) * 0.5f), 7.5f, 7.5f), br);
-            br->Release();
+        int px = (int)std::round(dipX * dpiScale_);
+        int py = (int)std::round(dipY * dpiScale_);
+        int pw = std::max(20, (int)std::round(dipW * dpiScale_));
+        int ph = std::max(20, (int)std::round(dipH * dpiScale_));
+        RECT nr = { px, py, px + pw, py + ph };
+        if (nr.left != lastRc.left || nr.top != lastRc.top || nr.right != lastRc.right || nr.bottom != lastRc.bottom) {
+            MoveWindow(hEdit, px, py, pw, ph, TRUE);
+            lastRc = nr;
         }
-        DrawTxt(valStr, fMono_, D2D1::RectF(x + w - 58.0f, y, x + w, y + 26.0f), D2D1::ColorF(0.22f, 0.78f, 1.0f, 1.0f), DWRITE_TEXT_ALIGNMENT_TRAILING);
+        if (!IsWindowVisible(hEdit)) ShowWindow(hEdit, SW_SHOW);
     }
 
-    void Render() {
-        EnsureTarget();
+    void ShowToast(const std::wstring& msg) {
+        toastMsg_ = msg;
+        toastUntil_ = GetTickCount64() + 2400;
+        InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+
+    void DrawCard(float x, float y, float w, float h, D2D1_COLOR_F bg, D2D1_COLOR_F border, float r = 14.0f) {
+        ID2D1SolidColorBrush* bBg = nullptr;
+        ID2D1SolidColorBrush* bBd = nullptr;
+        rt_->CreateSolidColorBrush(bg, &bBg);
+        rt_->CreateSolidColorBrush(border, &bBd);
+        D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), r, r);
+        rt_->FillRoundedRectangle(rr, bBg);
+        rt_->DrawRoundedRectangle(rr, bBd, 1.0f);
+        bBg->Release();
+        bBd->Release();
+    }
+
+    void DrawToggleRow(float x, float y, float w, const std::wstring& title, const std::wstring& sub, bool val, int actId, int param = 0) {
+        ID2D1SolidColorBrush* bWhite = nullptr;
+        ID2D1SolidColorBrush* bMuted = nullptr;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.97f, 1.0f), &bWhite);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.60f, 0.66f, 0.78f), &bMuted);
+
+        rt_->DrawTextW(title.c_str(), (UINT32)title.size(), fBold_, D2D1::RectF(x, y, x + w - 60, y + 20), bWhite);
+        if (!sub.empty()) {
+            rt_->DrawTextW(sub.c_str(), (UINT32)sub.size(), fSmall_, D2D1::RectF(x, y + 19, x + w - 60, y + 36), bMuted);
+        }
+
+        // Pill switch
+        float sx = x + w - 46, sy = y + 7, sw = 44, sh = 24;
+        ID2D1SolidColorBrush* bPill = nullptr;
+        rt_->CreateSolidColorBrush(val ? D2D1::ColorF(0.22f, 0.62f, 1.0f) : D2D1::ColorF(0.22f, 0.25f, 0.33f), &bPill);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(sx, sy, sx + sw, sy + sh), 12, 12), bPill);
+        bPill->Release();
+
+        float knobX = val ? (sx + sw - 12) : (sx + 12);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, sy + 12), 9.0f, 9.0f), bWhite);
+
+        hits_.push_back({ D2D1::RectF(x, y, x + w, y + 38), actId, param, true });
+
+        bWhite->Release();
+        bMuted->Release();
+    }
+
+    void DrawSliderRow(float x, float y, float w, const std::wstring& title, const std::wstring& valStr, float norm, int sliderId) {
+        ID2D1SolidColorBrush* bWhite = nullptr;
+        ID2D1SolidColorBrush* bAcc = nullptr;
+        ID2D1SolidColorBrush* bTrack = nullptr;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.97f, 1.0f), &bWhite);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.26f, 0.68f, 1.0f), &bAcc);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.20f, 0.24f, 0.34f), &bTrack);
+
+        rt_->DrawTextW(title.c_str(), (UINT32)title.size(), fBold_, D2D1::RectF(x, y, x + 160, y + 20), bWhite);
+        IDWriteTextFormat* fRight = fBold_;
+        fRight->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING);
+        rt_->DrawTextW(valStr.c_str(), (UINT32)valStr.size(), fRight, D2D1::RectF(x + w - 90, y, x + w, y + 20), bAcc);
+        fRight->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+
+        float ty = y + 28.0f;
+        D2D1_RECT_F tr = D2D1::RectF(x, ty, x + w, ty + 6.0f);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(tr, 3.0f, 3.0f), bTrack);
+        float fillW = w * std::clamp(norm, 0.0f, 1.0f);
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, ty, x + fillW, ty + 6.0f), 3.0f, 3.0f), bAcc);
+        rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x + fillW, ty + 3.0f), 7.5f, 7.5f), bWhite);
+
+        sliders_.push_back({ D2D1::RectF(x - 6, ty - 12, x + w + 6, ty + 18), sliderId });
+
+        bWhite->Release(); bAcc->Release(); bTrack->Release();
+    }
+
+    void Paint() {
+        EnsureRT();
         if (!rt_ || !cfg_) return;
 
         hits_.clear();
-        RECT rc{};
-        GetClientRect(hwnd_, &rc);
-        float W = (float)std::max(1L, rc.right - rc.left);
-        float H = (float)std::max(1L, rc.bottom - rc.top);
+        sliders_.clear();
+
+        // CRITICAL: Always use Direct2D DIP size (never raw physical GetClientRect)!
+        D2D1_SIZE_F sz = rt_->GetSize();
+        float W = sz.width;
+        float H = sz.height;
+        lastViewH_ = H;
 
         rt_->BeginDraw();
-        rt_->Clear(D2D1::ColorF(0.055f, 0.082f, 0.145f, 1.0f)); // Deep sleek slate #0E1525
+        rt_->Clear(D2D1::ColorF(0.06f, 0.075f, 0.115f));
 
-        // ===== Left Sidebar =====
-        const float sideW = 186.0f;
-        FillRR(D2D1::RectF(0, 0, sideW, H), 0, D2D1::ColorF(0.043f, 0.065f, 0.118f, 1.0f));
-        ID2D1SolidColorBrush* divBr = nullptr;
-        rt_->CreateSolidColorBrush(D2D1::ColorF(0.16f, 0.22f, 0.34f, 0.9f), &divBr);
-        if (divBr) {
-            rt_->DrawLine(D2D1::Point2F(sideW, 0), D2D1::Point2F(sideW, H), divBr, 1.0f);
-            divBr->Release();
-        }
+        ID2D1SolidColorBrush* bSide = nullptr;
+        ID2D1SolidColorBrush* bWhite = nullptr;
+        ID2D1SolidColorBrush* bMuted = nullptr;
+        ID2D1SolidColorBrush* bAcc = nullptr;
+        ID2D1SolidColorBrush* bDiv = nullptr;
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.085f, 0.10f, 0.155f), &bSide);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.97f, 1.0f), &bWhite);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.58f, 0.65f, 0.78f), &bMuted);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(0.24f, 0.66f, 1.0f), &bAcc);
+        rt_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.09f), &bDiv);
 
-        // Brand badge
-        FillRR(D2D1::RectF(16, 18, 46, 48), 10.0f, D2D1::ColorF(0.14f, 0.56f, 0.92f, 0.25f));
-        DrawRR(D2D1::RectF(16, 18, 46, 48), 10.0f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.85f), 1.2f);
-        DrawTxt(L"◈", fHero_, D2D1::RectF(16, 17, 46, 48), D2D1::ColorF(0.28f, 0.82f, 1.0f, 1.0f), DWRITE_TEXT_ALIGNMENT_CENTER);
-        DrawTxt(L"LiquidGlass", fTitle_, D2D1::RectF(54, 17, sideW - 10, 35), D2D1::ColorF(0.96f, 0.98f, 1.0f, 1.0f));
-        DrawTxt(L"Monitor v2.0", fSmall_, D2D1::RectF(54, 34, sideW - 10, 50), D2D1::ColorF(0.45f, 0.62f, 0.80f, 1.0f));
+        // Left Sidebar
+        float sideW = std::clamp(W * 0.22f, 176.0f, 206.0f);
+        lastSideW_ = sideW;
+        rt_->FillRectangle(D2D1::RectF(0, 0, sideW, H), bSide);
+        rt_->DrawLine(D2D1::Point2F(sideW, 0), D2D1::Point2F(sideW, H), bDiv, 1.0f);
 
-        // Nav items
-        const wchar_t* navTitles[3] = { L"  电脑硬件大全", L"  悬浮窗定制", L"  常规与托盘" };
-        const wchar_t* navIcons[3]  = { L"⊞", L"◈", L"⚙" };
+        // Brand header
+        rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(16, 18, 48, 50), 10, 10), bAcc);
+        rt_->DrawTextW(L"LG", 2, fCenter_, D2D1::RectF(16, 18, 48, 50), bWhite);
+        rt_->DrawTextW(L"LiquidGlass", 11, fH2_, D2D1::RectF(56, 16, sideW - 10, 36), bWhite);
+        rt_->DrawTextW(L"Windows 监控中心", 12, fSmall_, D2D1::RectF(56, 34, sideW - 10, 52), bMuted);
+
+        const wchar_t* tabNames[3] = { L"电脑硬件总览", L"悬浮窗定制", L"监控与自定义" };
         for (int i = 0; i < 3; ++i) {
-            D2D1_RECT_F nr = D2D1::RectF(12, 74.0f + i * 44.0f, sideW - 12, 110.0f + i * 44.0f);
-            int idx = (int)hits_.size();
-            hits_.push_back({ nr, ACT_TAB, i });
-            bool sel = (activeTab_ == i);
-            bool hov = (idx == hoverIdx_);
-            if (sel) {
-                FillRR(nr, 10.0f, D2D1::ColorF(0.14f, 0.44f, 0.74f, 0.28f));
-                DrawRR(nr, 10.0f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 0.75f), 1.0f);
-                FillRR(D2D1::RectF(nr.left + 3, nr.top + 8, nr.left + 6.5f, nr.bottom - 8), 2.0f, D2D1::ColorF(0.22f, 0.78f, 1.0f, 1.0f));
-            } else if (hov) {
-                FillRR(nr, 10.0f, D2D1::ColorF(0.12f, 0.17f, 0.27f, 0.85f));
+            float ty = 78.0f + i * 46.0f;
+            D2D1_RECT_F tr = D2D1::RectF(12, ty, sideW - 12, ty + 38);
+            if (activeTab_ == i) {
+                DrawCard(12, ty, sideW - 24, 38, D2D1::ColorF(0.22f, 0.56f, 1.0f, 0.22f), D2D1::ColorF(0.32f, 0.72f, 1.0f, 0.55f), 10.0f);
             }
-            DrawTxt(std::wstring(navIcons[i]) + navTitles[i], fSection_, D2D1::RectF(nr.left + 14, nr.top, nr.right - 8, nr.bottom),
-                sel ? D2D1::ColorF(1, 1, 1, 1) : D2D1::ColorF(0.68f, 0.76f, 0.86f, 1.0f));
+            rt_->DrawTextW(tabNames[i], (UINT32)wcslen(tabNames[i]), fBold_,
+                D2D1::RectF(26, ty, sideW - 16, ty + 38), activeTab_ == i ? bWhite : bMuted);
+            hits_.push_back({ tr, ACT_TAB, i, false });
         }
 
-        // Sidebar footer live status pill
-        D2D1_RECT_F footR = D2D1::RectF(14, H - 56, sideW - 14, H - 16);
-        FillRR(footR, 10.0f, D2D1::ColorF(0.08f, 0.12f, 0.20f, 1.0f));
-        DrawRR(footR, 10.0f, D2D1::ColorF(0.18f, 0.25f, 0.37f, 0.8f), 1.0f);
-        D2D1_COLOR_F dotCol = cfg_->showOverlay ? D2D1::ColorF(0.20f, 0.84f, 0.60f, 1.0f) : D2D1::ColorF(0.55f, 0.62f, 0.72f, 1.0f);
-        ID2D1SolidColorBrush* dotBr = nullptr;
-        rt_->CreateSolidColorBrush(dotCol, &dotBr);
-        if (dotBr) {
-            rt_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(footR.left + 16, (footR.top + footR.bottom) * 0.5f), 4.2f, 4.2f), dotBr);
-            dotBr->Release();
+        // Personal website & GitHub links above exit button
+        D2D1_RECT_F webRect = D2D1::RectF(12, H - 126, sideW - 12, H - 96);
+        DrawCard(12, H - 126, sideW - 24, 30, D2D1::ColorF(0.20f, 0.54f, 1.0f, 0.14f), D2D1::ColorF(0.32f, 0.72f, 1.0f, 0.35f), 8.0f);
+        rt_->DrawTextW(L"www.iLyk.top", 12, fCenter_, webRect, bAcc);
+        hits_.push_back({ webRect, ACT_OPEN_WEBSITE, 0, false });
+
+        D2D1_RECT_F ghRect = D2D1::RectF(12, H - 90, sideW - 12, H - 60);
+        DrawCard(12, H - 90, sideW - 24, 30, D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.06f), D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f), 8.0f);
+        rt_->DrawTextW(L"GitHub · iLyktop", 16, fCenter_, ghRect, bMuted);
+        hits_.push_back({ ghRect, ACT_OPEN_GITHUB, 0, false });
+
+        // Bottom sidebar exit button
+        D2D1_RECT_F exitRect = D2D1::RectF(12, H - 52, sideW - 12, H - 16);
+        DrawCard(12, H - 52, sideW - 24, 36, D2D1::ColorF(0.90f, 0.26f, 0.34f, 0.16f), D2D1::ColorF(0.95f, 0.35f, 0.42f, 0.45f), 10.0f);
+        rt_->DrawTextW(L"退出程序", 4, fCenter_, exitRect, bWhite);
+        hits_.push_back({ exitRect, ACT_EXIT_APP, 0, false });
+
+        // Content area (clipped & scrollable for all tabs)
+        float cx = sideW + 22.0f;
+        float cw = std::max(320.0f, W - sideW - 48.0f);
+        MetricsSnapshot snap = metrics_ ? metrics_->GetSnapshot() : MetricsSnapshot{};
+
+        rt_->PushAxisAlignedClip(D2D1::RectF(sideW + 2, 0, W, H), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+        float contentStartY = 18.0f - scrollY_;
+        float contentEndY = contentStartY;
+        if (activeTab_ == 0) {
+            contentEndY = PaintHardwareTab(cx, contentStartY, cw, snap, bWhite, bMuted, bAcc);
+        } else if (activeTab_ == 1) {
+            contentEndY = PaintCustomizeTab(cx, contentStartY, cw, bWhite, bMuted, bAcc);
+        } else {
+            contentEndY = PaintModulesTab(cx, contentStartY, cw, H, bWhite, bMuted, bAcc);
         }
-        DrawTxt(cfg_->showOverlay ? L"悬浮窗运行中" : L"悬浮窗已隐藏", fSmall_, D2D1::RectF(footR.left + 26, footR.top, footR.right - 6, footR.bottom),
-            D2D1::ColorF(0.82f, 0.88f, 0.96f, 1.0f));
 
-        // ===== Right Scrollable Content =====
-        float cx = sideW + 20.0f;
-        float cw = std::max(260.0f, W - sideW - 40.0f);
-        rt_->PushAxisAlignedClip(D2D1::RectF(sideW + 1, 0, W, H), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        float totalContentH = (contentEndY - contentStartY) + 32.0f;
+        maxScroll_ = std::max(0.0f, totalContentH - H);
+        scrollY_ = std::clamp(scrollY_, 0.0f, maxScroll_);
 
-        float contentH = 0.0f;
-        if (activeTab_ == 0) contentH = RenderHardwareTab(cx, 18.0f - scrollY_, cw);
-        else if (activeTab_ == 1) contentH = RenderOverlayTab(cx, 18.0f - scrollY_, cw);
-        else contentH = RenderGeneralTab(cx, 18.0f - scrollY_, cw);
-
-        maxScrollY_ = std::max(0.0f, contentH - (H - 36.0f));
-        if (scrollY_ > maxScrollY_) scrollY_ = maxScrollY_;
-
-        // Scrollbar thumb
-        if (maxScrollY_ > 2.0f) {
-            float barH = H - 24.0f;
-            float thumbH = std::max(32.0f, barH * (H / (contentH + 36.0f)));
-            float thumbY = 12.0f + (barH - thumbH) * (scrollY_ / maxScrollY_);
-            FillRR(D2D1::RectF(W - 8.0f, thumbY, W - 3.0f, thumbY + thumbH), 2.5f, D2D1::ColorF(0.35f, 0.45f, 0.62f, 0.65f));
-        }
-
-        // Toast banner
-        if (GetTickCount64() < toastExpireTick_ && !toastMsg_.empty()) {
-            D2D1_RECT_F tr = D2D1::RectF(W - 220.0f, H - 52.0f, W - 22.0f, H - 18.0f);
-            FillRR(tr, 9.0f, D2D1::ColorF(0.08f, 0.50f, 0.34f, 0.95f));
-            DrawRR(tr, 9.0f, D2D1::ColorF(0.24f, 0.86f, 0.62f, 1.0f), 1.0f);
-            DrawTxt(toastMsg_, fSmall_, tr, D2D1::ColorF(1, 1, 1, 1), DWRITE_TEXT_ALIGNMENT_CENTER);
+        // Subtle vertical scrollbar thumb if scrollable
+        if (maxScroll_ > 1.0f) {
+            float barTrackH = H - 24.0f;
+            float thumbH = std::max(36.0f, barTrackH * (H / std::max(H, totalContentH)));
+            float thumbY = 12.0f + (barTrackH - thumbH) * (scrollY_ / maxScroll_);
+            ID2D1SolidColorBrush* bScroll = nullptr;
+            rt_->CreateSolidColorBrush(D2D1::ColorF(0.75f, 0.85f, 1.0f, 0.25f), &bScroll);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(W - 10.0f, thumbY, W - 4.0f, thumbY + thumbH), 3.0f, 3.0f), bScroll);
+            bScroll->Release();
         }
 
         rt_->PopAxisAlignedClip();
+
+        // Toast notification
+        if (GetTickCount64() < toastUntil_ && !toastMsg_.empty()) {
+            float tw = 240.0f, th = 34.0f;
+            float tx = sideW + (W - sideW - tw) * 0.5f;
+            float ty = H - 52.0f;
+            DrawCard(tx, ty, tw, th, D2D1::ColorF(0.12f, 0.72f, 0.52f, 0.94f), D2D1::ColorF(0.4f, 1.0f, 0.78f, 0.8f), 17.0f);
+            rt_->DrawTextW(toastMsg_.c_str(), (UINT32)toastMsg_.size(), fCenter_, D2D1::RectF(tx, ty, tx + tw, ty + th), bWhite);
+        }
+
+        bSide->Release(); bWhite->Release(); bMuted->Release(); bAcc->Release(); bDiv->Release();
+
         HRESULT hr = rt_->EndDraw();
-        if (hr == (HRESULT)D2DERR_RECREATE_TARGET) { SR(brush_); SR(rt_); }
+        if (hr == D2DERR_RECREATE_TARGET) SafeRelease(rt_);
     }
 
-    float RenderHardwareTab(float x, float y0, float w) {
-        float y = y0;
-        auto snap = metrics_ ? metrics_->GetSnapshot() : MetricsSnapshot{};
+    float PaintHardwareTab(float x, float y, float w, const MetricsSnapshot& snap,
+                           ID2D1SolidColorBrush* bWhite, ID2D1SolidColorBrush* bMuted, ID2D1SolidColorBrush* bAcc) {
+        // Header + Copy/Refresh buttons
+        rt_->DrawTextW(L"电脑硬件信息总览", 8, fH1_, D2D1::RectF(x, y, x + 260, y + 32), bWhite);
 
-        // Hero Banner
-        DrawCard(D2D1::RectF(x, y, x + w, y + 78.0f));
-        DrawTxt(hwReport_.computerName.empty() ? L"我的 Windows 电脑" : hwReport_.computerName,
-            fHero_, D2D1::RectF(x + 18, y + 12, x + w - 210, y + 40), D2D1::ColorF(1, 1, 1, 1));
-        DrawTxt(hwReport_.osName + L" · " + hwReport_.osBuild + L" · 已运行 " + hwReport_.uptimeStr,
-            fSmall_, D2D1::RectF(x + 18, y + 44, x + w - 210, y + 66), D2D1::ColorF(0.58f, 0.72f, 0.88f, 1.0f));
-        DrawPillButton(D2D1::RectF(x + w - 196, y + 22, x + w - 92, y + 54), L"复制配置", true, ACT_COPY_HW, 0);
-        DrawPillButton(D2D1::RectF(x + w - 84, y + 22, x + w - 14, y + 54), L"刷新", false, ACT_REFRESH_HW, 0);
-        y += 92.0f;
+        D2D1_RECT_F btnCopy = D2D1::RectF(x + w - 208, y + 2, x + w - 90, y + 30);
+        DrawCard(btnCopy.left, btnCopy.top, 118, 28, D2D1::ColorF(0.22f, 0.58f, 1.0f, 0.24f), D2D1::ColorF(0.32f, 0.72f, 1.0f, 0.6f), 8.0f);
+        rt_->DrawTextW(L"复制配置报告", 6, fCenter_, btnCopy, bWhite);
+        hits_.push_back({ btnCopy, ACT_COPY_HW, 0, true });
 
-        // 4 Live KPI Cards
-        float gap = 10.0f;
-        float kw = (w - gap * 3.0f) * 0.25f;
-        struct Kpi { std::wstring title, val, sub; float pct; D2D1_COLOR_F acc; };
+        D2D1_RECT_F btnRef = D2D1::RectF(x + w - 80, y + 2, x + w, y + 30);
+        DrawCard(btnRef.left, btnRef.top, 80, 28, D2D1::ColorF(1, 1, 1, 0.08f), D2D1::ColorF(1, 1, 1, 0.18f), 8.0f);
+        rt_->DrawTextW(L"刷新", 2, fCenter_, btnRef, bWhite);
+        hits_.push_back({ btnRef, ACT_REFRESH_HW, 0, true });
+
+        y += 44.0f;
+
+        // Live 4-KPI Row (CPU, GPU, RAM, NET)
+        float kpiW = (w - 30.0f) / 4.0f;
+        struct Kpi { std::wstring t, v, sub; D2D1_COLOR_F c; };
         wchar_t b1[32], b2[32], b3[32], b4[48];
         swprintf_s(b1, L"%.0f%%", snap.cpuPercent);
         swprintf_s(b2, L"%.0f%%", snap.gpuPercent);
         swprintf_s(b3, L"%.0f%%", snap.ramPercent);
         swprintf_s(b4, L"%.1f / %.0f GB", snap.ramUsedGB, snap.ramTotalGB);
         Kpi kpis[4] = {
-            { L"CPU 实时负载", b1, std::to_wstring(hwReport_.physicalCores) + L"核 " + std::to_wstring(hwReport_.logicalThreads) + L"线程", snap.cpuPercent / 100.0f, D2D1::ColorF(0.22f, 0.74f, 0.97f, 1) },
-            { L"GPU 实时负载", b2, hwReport_.gpus.empty() ? L"图形核心" : hwReport_.gpus[0].vendor, snap.gpuPercent / 100.0f, D2D1::ColorF(0.66f, 0.48f, 0.98f, 1) },
-            { L"内存实时占用", b3, b4, snap.ramPercent / 100.0f, D2D1::ColorF(0.20f, 0.84f, 0.60f, 1) },
-            { L"实时网络下行", SystemMetrics::FormatSpeed(snap.netDownBps), L"↑ " + SystemMetrics::FormatSpeed(snap.netUpBps), 0.4f, D2D1::ColorF(0.98f, 0.68f, 0.24f, 1) }
+            { L"CPU 实时负载", b1, std::to_wstring(hw_.cpuLogicalCores) + L" 线程", D2D1::ColorF(0.24f, 0.66f, 1.0f) },
+            { L"GPU 实时负载", b2, hw_.gpus.empty() ? L"集成显卡" : L"DXGI 引擎", D2D1::ColorF(0.72f, 0.44f, 1.0f) },
+            { L"内存占用", b3, b4, D2D1::ColorF(0.18f, 0.85f, 0.65f) },
+            { L"下载网速", SystemMetrics::FormatSpeed(snap.netDownBps), L"↑ " + SystemMetrics::FormatSpeed(snap.netUpBps), D2D1::ColorF(0.15f, 0.82f, 0.98f) }
         };
         for (int i = 0; i < 4; ++i) {
-            float kx = x + i * (kw + gap);
-            DrawCard(D2D1::RectF(kx, y, kx + kw, y + 86.0f));
-            DrawTxt(kpis[i].title, fSmall_, D2D1::RectF(kx + 12, y + 10, kx + kw - 12, y + 26), D2D1::ColorF(0.62f, 0.70f, 0.82f, 1));
-            DrawTxt(kpis[i].val, i == 3 ? fTitle_ : fBigNum_, D2D1::RectF(kx + 12, y + 28, kx + kw - 12, y + 56), kpis[i].acc);
-            DrawTxt(kpis[i].sub, fSmall_, D2D1::RectF(kx + 12, y + 58, kx + kw - 12, y + 74), D2D1::ColorF(0.55f, 0.64f, 0.76f, 1));
-            FillRR(D2D1::RectF(kx + 12, y + 76, kx + kw - 12, y + 80), 2.0f, D2D1::ColorF(0.16f, 0.22f, 0.34f, 1));
-            FillRR(D2D1::RectF(kx + 12, y + 76, kx + 12 + (kw - 24) * std::clamp(kpis[i].pct, 0.03f, 1.0f), y + 80), 2.0f, kpis[i].acc);
+            float kx = x + i * (kpiW + 10.0f);
+            DrawCard(kx, y, kpiW, 76, D2D1::ColorF(0.11f, 0.135f, 0.205f), D2D1::ColorF(1, 1, 1, 0.10f), 12.0f);
+            ID2D1SolidColorBrush* bc = nullptr;
+            rt_->CreateSolidColorBrush(kpis[i].c, &bc);
+            rt_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(kx + 12, y + 12, kx + 16, y + 24), 2, 2), bc);
+            rt_->DrawTextW(kpis[i].t.c_str(), (UINT32)kpis[i].t.size(), fSmall_, D2D1::RectF(kx + 22, y + 9, kx + kpiW - 8, y + 27), bMuted);
+            rt_->DrawTextW(kpis[i].v.c_str(), (UINT32)kpis[i].v.size(), fH1_, D2D1::RectF(kx + 12, y + 27, kx + kpiW - 8, y + 53), bWhite);
+            rt_->DrawTextW(kpis[i].sub.c_str(), (UINT32)kpis[i].sub.size(), fSmall_, D2D1::RectF(kx + 12, y + 53, kx + kpiW - 8, y + 71), bc);
+            bc->Release();
         }
-        y += 100.0f;
+        y += 90.0f;
 
-        // CPU Card
-        DrawCard(D2D1::RectF(x, y, x + w, y + 126.0f));
-        DrawTxt(L"处理器 · CPU", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.22f, 0.78f, 1.0f, 1));
-        wchar_t specBuf[128], cacheBuf[128];
-        swprintf_s(specBuf, L"%d 物理核心 / %d 逻辑线程   ·   基准频率 %d MHz", hwReport_.physicalCores, hwReport_.logicalThreads, hwReport_.baseMHz);
-        swprintf_s(cacheBuf, L"L1 %d KB   ·   L2 %d KB   ·   L3 %.1f MB", hwReport_.l1CacheKB, hwReport_.l2CacheKB, hwReport_.l3CacheKB / 1024.0);
-        DrawKVRow(x + 16, y + 36, w - 32, L"处理器型号", hwReport_.cpuBrand);
-        DrawKVRow(x + 16, y + 58, w - 32, L"核心与频率", specBuf);
-        DrawKVRow(x + 16, y + 80, w - 32, L"三级缓存", cacheBuf);
-        DrawKVRow(x + 16, y + 102, w - 32, L"扩展指令集", hwReport_.isaFeatures, D2D1::ColorF(0.56f, 0.84f, 1.0f, 1));
-        y += 138.0f;
-
-        // GPU & Displays Card
-        int gpuLines = std::max(1, (int)hwReport_.gpus.size()) * 2 + (int)hwReport_.monitors.size();
-        float gpuCardH = 44.0f + gpuLines * 22.0f + 10.0f;
-        DrawCard(D2D1::RectF(x, y, x + w, y + gpuCardH));
-        DrawTxt(L"显卡与显示器 · GPU & Display", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.72f, 0.56f, 1.0f, 1));
-        float gy = y + 36.0f;
-        for (size_t i = 0; i < hwReport_.gpus.size(); ++i) {
-            const auto& g = hwReport_.gpus[i];
-            DrawKVRow(x + 16, gy, w - 32, L"显卡 #" + std::to_wstring(i + 1), g.name + L"  [" + g.vendor + L"]");
-            gy += 22.0f;
-            wchar_t det[256];
-            swprintf_s(det, L"专用显存 %.1f GB   ·   共享内存 %.1f GB", g.vramGB, g.sharedGB);
-            std::wstring detS = det;
-            if (g.tempC >= 0) detS += L"   ·   温度 " + std::to_wstring(g.tempC) + L"°C";
-            if (g.powerW >= 0) detS += L"   ·   功耗 " + std::to_wstring(g.powerW) + L"W";
-            if (g.gpuClockMHz > 0) detS += L"   ·   " + std::to_wstring(g.gpuClockMHz) + L" MHz";
-            DrawKVRow(x + 16, gy, w - 32, L"显存与传感", detS, D2D1::ColorF(0.78f, 0.72f, 1.0f, 1));
-            gy += 22.0f;
-        }
-        for (size_t i = 0; i < hwReport_.monitors.size(); ++i) {
-            const auto& m = hwReport_.monitors[i];
-            wchar_t mb[128];
-            swprintf_s(mb, L"%d × %d   @ %d Hz   (%d-bit)%s", m.width, m.height, m.refreshHz, m.bpp, m.primary ? L"  [主屏]" : L"");
-            DrawKVRow(x + 16, gy, w - 32, L"显示器 #" + std::to_wstring(i + 1), mb);
-            gy += 22.0f;
-        }
-        y += gpuCardH + 12.0f;
-
-        // Memory & SMBIOS Slots Card
-        int slotCount = (int)hwReport_.memSlots.size();
-        float memCardH = 88.0f + slotCount * 22.0f;
-        DrawCard(D2D1::RectF(x, y, x + w, y + memCardH));
-        DrawTxt(L"内存与插槽 · Memory (SMBIOS)", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.20f, 0.86f, 0.62f, 1));
-        wchar_t ramLine[160];
-        swprintf_s(ramLine, L"物理内存 %.1f GB (已用 %.1f GB / 可用 %.1f GB)   ·   虚拟提交上限 %.1f GB",
-            hwReport_.ramTotalGB, hwReport_.ramUsedGB, hwReport_.ramAvailGB, hwReport_.pageTotalGB);
-        DrawKVRow(x + 16, y + 36, w - 32, L"内存概况", ramLine);
-        float my = y + 60.0f;
-        if (slotCount == 0) {
-            DrawKVRow(x + 16, my, w - 32, L"内存条信息", L"未读取到 SMBIOS 插槽详情");
-        } else {
-            for (const auto& sl : hwReport_.memSlots) {
-                wchar_t sb[220];
-                swprintf_s(sb, L"%.0f GB  %s  %u MT/s   %s  %s",
-                    sl.sizeMB / 1024.0, sl.type.c_str(), sl.speedMTs, sl.manufacturer.c_str(), sl.partNumber.c_str());
-                DrawKVRow(x + 16, my, w - 32, sl.locator.empty() ? L"插槽" : sl.locator, sb);
-                my += 22.0f;
+        auto drawSection = [&](const std::wstring& title, const std::vector<std::pair<std::wstring, std::wstring>>& rows) {
+            float h = 38.0f + rows.size() * 24.0f + 10.0f;
+            DrawCard(x, y, w, h, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+            rt_->DrawTextW(title.c_str(), (UINT32)title.size(), fH2_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), bAcc);
+            float ry = y + 36.0f;
+            for (const auto& kv : rows) {
+                rt_->DrawTextW(kv.first.c_str(), (UINT32)kv.first.size(), fSmall_, D2D1::RectF(x + 16, ry, x + 145, ry + 22), bMuted);
+                rt_->DrawTextW(kv.second.c_str(), (UINT32)kv.second.size(), fBody_, D2D1::RectF(x + 150, ry, x + w - 16, ry + 22), bWhite);
+                ry += 24.0f;
             }
-        }
-        y += memCardH + 12.0f;
+            y += h + 12.0f;
+        };
 
-        // Motherboard & BIOS Card
-        DrawCard(D2D1::RectF(x, y, x + w, y + 106.0f));
-        DrawTxt(L"主板与固件 · Motherboard & BIOS", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.98f, 0.72f, 0.26f, 1));
-        DrawKVRow(x + 16, y + 36, w - 32, L"主板型号", (hwReport_.boardManufacturer + L" " + hwReport_.boardProduct));
-        DrawKVRow(x + 16, y + 58, w - 32, L"整机型号", (hwReport_.sysManufacturer + L" " + hwReport_.sysProduct));
-        DrawKVRow(x + 16, y + 80, w - 32, L"BIOS 版本", hwReport_.biosVendor + L" " + hwReport_.biosVersion + L"  (" + hwReport_.biosDate + L")");
-        y += 118.0f;
+        // Core Hardware Section
+        wchar_t ramBuf[64], cpuSub[128];
+        swprintf_s(ramBuf, L"%.1f GB 物理内存", hw_.ramTotalGB);
+        swprintf_s(cpuSub, L"%d 逻辑核心  |  基准 %d MHz  |  %ls", hw_.cpuLogicalCores, hw_.cpuBaseMhz, hw_.cpuArch.c_str());
+        std::vector<std::pair<std::wstring, std::wstring>> coreRows = {
+            { L"处理器 (CPU)", hw_.cpuName },
+            { L"处理器规格", cpuSub },
+            { L"系统内存 (RAM)", ramBuf },
+            { L"主板 / 机型", (hw_.motherboardVendor + L" " + hw_.motherboardProduct) },
+            { L"BIOS 版本", hw_.biosVersion + (hw_.biosDate.empty() ? L"" : L" (" + hw_.biosDate + L")") },
+            { L"操作系统", hw_.osProductName + L" " + hw_.osBuild },
+            { L"主机名 / 运行时长", hw_.computerName + L"  |  已开机 " + hw_.uptimeStr }
+        };
+        drawSection(L"核心平台与系统", coreRows);
 
-        // Storage Card
-        float stH = 44.0f + hwReport_.physicalDisks.size() * 22.0f + hwReport_.volumes.size() * 34.0f + 12.0f;
-        DrawCard(D2D1::RectF(x, y, x + w, y + stH));
-        DrawTxt(L"存储磁盘与分区 · Storage", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.96f, 0.46f, 0.58f, 1));
-        float sy = y + 36.0f;
-        for (size_t i = 0; i < hwReport_.physicalDisks.size(); ++i) {
-            DrawKVRow(x + 16, sy, w - 32, L"物理硬盘 #" + std::to_wstring(i + 1), hwReport_.physicalDisks[i]);
-            sy += 22.0f;
+        // GPU & Display Section
+        std::vector<std::pair<std::wstring, std::wstring>> gpuRows;
+        for (size_t i = 0; i < hw_.gpus.size(); ++i) {
+            wchar_t gb[128];
+            swprintf_s(gb, L"%ls  (独立显存 %.1f GB / 共享 %.1f GB)", hw_.gpus[i].name.c_str(), hw_.gpus[i].vramGB, hw_.gpus[i].sharedGB);
+            gpuRows.push_back({ L"显卡 #" + std::to_wstring(i + 1), gb });
         }
-        for (const auto& v : hwReport_.volumes) {
-            wchar_t vl[160];
-            swprintf_s(vl, L"%s (%s · %s)   已用 %.1f GB / 总计 %.1f GB   剩余 %.1f GB",
-                v.root.c_str(), v.label.c_str(), v.fs.c_str(), v.usedGB, v.totalGB, v.freeGB);
-            DrawTxt(vl, fSmall_, D2D1::RectF(x + 16, sy, x + w - 16, sy + 18), D2D1::ColorF(0.86f, 0.90f, 0.98f, 1));
-            FillRR(D2D1::RectF(x + 16, sy + 20, x + w - 16, sy + 26), 3.0f, D2D1::ColorF(0.16f, 0.22f, 0.34f, 1));
-            D2D1_COLOR_F bc = v.usedRatio > 0.88f ? D2D1::ColorF(0.96f, 0.36f, 0.46f, 1) : D2D1::ColorF(0.22f, 0.76f, 0.96f, 1);
-            FillRR(D2D1::RectF(x + 16, sy + 20, x + 16 + (w - 32) * std::clamp(v.usedRatio, 0.02f, 1.0f), sy + 26), 3.0f, bc);
-            sy += 34.0f;
+        for (const auto& d : hw_.displays) {
+            wchar_t db[64];
+            swprintf_s(db, L"%d × %d  @ %d Hz", d.width, d.height, d.refreshHz);
+            gpuRows.push_back({ d.name, db });
         }
-        y += stH + 12.0f;
+        if (!gpuRows.empty()) drawSection(L"显卡与显示器", gpuRows);
 
-        // Network & Power Card
-        float netH = 68.0f + std::max(1, (int)hwReport_.networks.size()) * 22.0f + 12.0f;
-        DrawCard(D2D1::RectF(x, y, x + w, y + netH));
-        DrawTxt(L"网络与电源 · Network & Power", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.32f, 0.86f, 0.96f, 1));
-        float ny = y + 36.0f;
-        for (const auto& n : hwReport_.networks) {
-            DrawKVRow(x + 16, ny, w - 32, n.name, n.ipv4 + L"   ·   " + n.linkSpeed + L"   ·   MAC " + n.mac + L"   (" + n.desc + L")");
-            ny += 22.0f;
+        // Disks Section
+        std::vector<std::pair<std::wstring, std::wstring>> diskRows;
+        for (const auto& d : hw_.disks) {
+            double used = d.totalGB - d.freeGB;
+            double pct = d.totalGB > 0 ? (used / d.totalGB * 100.0) : 0.0;
+            wchar_t db[128];
+            swprintf_s(db, L"已用 %.1f GB / 共 %.1f GB (%.0f%%)  [%ls]", used, d.totalGB, pct, d.fs.c_str());
+            diskRows.push_back({ d.root + (d.label.empty() ? L"" : L" " + d.label), db });
         }
-        DrawKVRow(x + 16, ny + 4.0f, w - 32, L"电源状态", hwReport_.powerSummary, D2D1::ColorF(0.34f, 0.88f, 0.56f, 1));
-        y += netH + 20.0f;
+        if (!diskRows.empty()) drawSection(L"存储分区", diskRows);
 
-        return y - y0;
+        // Network Section
+        std::vector<std::pair<std::wstring, std::wstring>> netRows;
+        for (const auto& n : hw_.nets) {
+            wchar_t nb[128];
+            swprintf_s(nb, L"IPv4: %ls  |  速率: %.0f Mbps", n.ipv4.c_str(), n.linkMbps);
+            netRows.push_back({ n.name, nb });
+        }
+        if (!netRows.empty()) drawSection(L"活动网络适配器", netRows);
+
+        return y;
     }
 
-    float RenderOverlayTab(float x, float y0, float w) {
-        float y = y0;
+    float PaintCustomizeTab(float x, float y, float w,
+                            ID2D1SolidColorBrush* bWhite, ID2D1SolidColorBrush* bMuted, ID2D1SolidColorBrush* bAcc) {
+        (void)bMuted;
+        rt_->DrawTextW(L"悬浮窗外观与交互定制", 10, fH1_, D2D1::RectF(x, y, x + 320, y + 32), bWhite);
+        y += 44.0f;
 
-        // Card 1: 5 Shapes
-        DrawCard(D2D1::RectF(x, y, x + w, y + 114.0f));
-        DrawTxt(L"悬浮窗形态（点击即时变形切换）", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1));
-        const wchar_t* sNames[5] = { L"▦ 圆角卡片", L"▭ 极简胶囊", L"◉ 悬浮圆球", L"⊞ 紧凑方砖", L"▮ 竖向侧边" };
-        float sw = (w - 32 - 32) / 5.0f;
-        for (int i = 0; i < 5; ++i) {
-            D2D1_RECT_F sr = D2D1::RectF(x + 16 + i * (sw + 8), y + 42, x + 16 + i * (sw + 8) + sw, y + 98);
-            DrawPillButton(sr, sNames[i], (int)cfg_->shape == i, ACT_SHAPE, i);
-        }
-        y += 126.0f;
-
-        // Card 2: Text Outline & Adaptive Color (User specifically requested Black-on-White & White-on-Black outline options!)
-        DrawCard(D2D1::RectF(x, y, x + w, y + 158.0f));
-        DrawTxt(L"文字描边与背景配色适应", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.22f, 0.78f, 1.0f, 1));
-        DrawTxt(L"文字描边模式（解决纯黑 / 纯白 / 复杂壁纸下的文字清晰度）", fSmall_, D2D1::RectF(x + 16, y + 34, x + w - 16, y + 52), D2D1::ColorF(0.58f, 0.68f, 0.80f, 1));
-        const wchar_t* oNames[4] = { L"自动反色描边", L"关闭描边", L"白字包黑边", L"黑字包白边" };
-        float ow = (w - 32 - 24) / 4.0f;
+        // Shape selector cards
+        DrawCard(x, y, w, 96, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        rt_->DrawTextW(L"悬浮形态（实时切换）", 10, fH2_, D2D1::RectF(x + 16, y + 10, x + 220, y + 30), bAcc);
+        const wchar_t* shapes[4] = { L"圆角卡片", L"极简胶囊", L"悬浮圆球", L"紧凑方砖" };
+        float sw = (w - 32 - 30) / 4.0f;
         for (int i = 0; i < 4; ++i) {
-            D2D1_RECT_F orr = D2D1::RectF(x + 16 + i * (ow + 8), y + 56, x + 16 + i * (ow + 8) + ow, y + 90);
-            DrawPillButton(orr, oNames[i], (int)cfg_->textOutlineMode == i, ACT_OUTLINE, i, D2D1::ColorF(0.68f, 0.50f, 1.0f, 1));
+            float sx = x + 16 + i * (sw + 10);
+            bool sel = ((int)cfg_->shape == i);
+            DrawCard(sx, y + 38, sw, 42,
+                sel ? D2D1::ColorF(0.22f, 0.58f, 1.0f, 0.28f) : D2D1::ColorF(1, 1, 1, 0.05f),
+                sel ? D2D1::ColorF(0.35f, 0.78f, 1.0f, 0.85f) : D2D1::ColorF(1, 1, 1, 0.12f), 10.0f);
+            rt_->DrawTextW(shapes[i], (UINT32)wcslen(shapes[i]), fCenter_, D2D1::RectF(sx, y + 38, sx + sw, y + 80), bWhite);
+            hits_.push_back({ D2D1::RectF(sx, y + 38, sx + sw, y + 80), ACT_SET_SHAPE, i, true });
         }
+        y += 108.0f;
 
-        DrawTxt(L"背景明暗适应", fSmall_, D2D1::RectF(x + 16, y + 96, x + w - 16, y + 114), D2D1::ColorF(0.58f, 0.68f, 0.80f, 1));
-        const wchar_t* tNames[3] = { L"自动自适应背景亮度", L"固定浅色背景 (深字)", L"固定深色背景 (浅字)" };
-        float tw = (w - 32 - 16) / 3.0f;
+        // Theme & Text Outline card
+        DrawCard(x, y, w, 132, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        rt_->DrawTextW(L"背景自适应与文字清晰度", 11, fH2_, D2D1::RectF(x + 16, y + 10, x + 260, y + 30), bAcc);
+        const wchar_t* themes[3] = { L"自动自适应背景", L"浅色背景 (深黑字)", L"深色背景 (亮白字)" };
+        float tw = (w - 32 - 20) / 3.0f;
         for (int i = 0; i < 3; ++i) {
-            D2D1_RECT_F tr = D2D1::RectF(x + 16 + i * (tw + 8), y + 116, x + 16 + i * (tw + 8) + tw, y + 146);
-            DrawPillButton(tr, tNames[i], (int)cfg_->themeMode == i, ACT_THEME, i);
+            float tx = x + 16 + i * (tw + 10);
+            bool sel = ((int)cfg_->themeMode == i);
+            DrawCard(tx, y + 36, tw, 36,
+                sel ? D2D1::ColorF(0.22f, 0.58f, 1.0f, 0.28f) : D2D1::ColorF(1, 1, 1, 0.05f),
+                sel ? D2D1::ColorF(0.35f, 0.78f, 1.0f, 0.85f) : D2D1::ColorF(1, 1, 1, 0.12f), 9.0f);
+            rt_->DrawTextW(themes[i], (UINT32)wcslen(themes[i]), fCenter_, D2D1::RectF(tx, y + 36, tx + tw, y + 72), bWhite);
+            hits_.push_back({ D2D1::RectF(tx, y + 36, tx + tw, y + 72), ACT_SET_THEME, i, true });
         }
-        y += 170.0f;
+        DrawToggleRow(x + 16, y + 82, w - 32,
+            L"文字反色描边（黑字包白边 / 白字包黑边）",
+            L"在纯黑、纯白或复杂壁纸/视频画面上始终保持极致清晰",
+            cfg_->textOutline, ACT_TOGGLE_OUTLINE);
+        y += 144.0f;
 
-        // Card 3: Optical Sliders & Shadow / Behavior Toggles
-        DrawCard(D2D1::RectF(x, y, x + w, y + 210.0f));
-        DrawTxt(L"液态玻璃光学与悬浮行为", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1));
+        // Sliders card
+        DrawCard(x, y, w, 144, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        wchar_t v1[32], v2[32], v3[32];
+        swprintf_s(v1, L"%d%%", (int)std::round(cfg_->scale * 100));
+        swprintf_s(v2, L"%d%%", (int)std::round(cfg_->transparency * 100));
+        swprintf_s(v3, L"%.0f", cfg_->refraction);
+        DrawSliderRow(x + 16, y + 12, w - 32, L"悬浮窗缩放比例", v1, (cfg_->scale - 0.65f) / 1.35f, 1);
+        DrawSliderRow(x + 16, y + 55, w - 32, L"液态玻璃通透度", v2, cfg_->transparency, 2);
+        DrawSliderRow(x + 16, y + 98, w - 32, L"边缘折射强度", v3, cfg_->refraction / 120.0f, 3);
+        y += 156.0f;
 
-        wchar_t bSc[32], bTr[32], bRf[32];
-        swprintf_s(bSc, L"%.0f%%", cfg_->scale * 100.0f);
-        swprintf_s(bTr, L"%.0f%%", cfg_->transparency * 100.0f);
-        swprintf_s(bRf, L"%.0f", cfg_->refraction);
-        DrawSlider(0, x + 16, y + 38, w - 32, L"缩放大小", (cfg_->scale - 0.65f) / 1.35f, bSc);
-        DrawSlider(1, x + 16, y + 70, w - 32, L"玻璃通透度", cfg_->transparency, bTr);
-        DrawSlider(2, x + 16, y + 102, w - 32, L"折射强度", cfg_->refraction / 120.0f, bRf);
+        // Behavior toggles (2 columns)
+        DrawCard(x, y, w, 134, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        float halfW = (w - 48) * 0.5f;
+        DrawToggleRow(x + 16, y + 10, halfW, L"显示桌面悬浮窗", L"开关实时液态玻璃浮窗", cfg_->showOverlay, ACT_TOGGLE_OVERLAY);
+        DrawToggleRow(x + 32 + halfW, y + 10, halfW, L"始终置顶", L"保持悬浮在普通窗口之上", cfg_->alwaysOnTop, ACT_TOGGLE_TOPMOST);
+        DrawToggleRow(x + 16, y + 50, halfW, L"靠边自动隐藏", L"拖到屏幕边缘自动吸附缩进", cfg_->edgeAutoHide, ACT_TOGGLE_AUTOHIDE);
+        DrawToggleRow(x + 32 + halfW, y + 50, halfW, L"关闭窗口隐藏到托盘", L"点击右上角 X 缩进任务栏托盘", cfg_->closeToTray, ACT_TOGGLE_CLOSE_TRAY);
+        DrawToggleRow(x + 16, y + 90, halfW, L"开机自启动", L"登录 Windows 自动启动本程序", cfg_->autoStart, ACT_TOGGLE_AUTOSTART);
+        y += 146.0f;
 
-        float halfW = (w - 44) * 0.5f;
-        DrawToggleRow(x + 16, y + 136, halfW, L"始终置顶", cfg_->alwaysOnTop, 1);
-        DrawToggleRow(x + 28 + halfW, y + 136, halfW, L"桌面靠边自动隐藏", cfg_->edgeAutoHide, 2);
-        DrawToggleRow(x + 16, y + 170, halfW, L"悬浮窗微接触阴影 (默认关)", cfg_->enableShadow, 3);
-        DrawToggleRow(x + 28 + halfW, y + 170, halfW, L"鼠标穿透锁定 (托盘可解)", cfg_->clickThrough, 4);
-        y += 222.0f;
+        return y;
+    }
 
-        // Card 4: Built-in Metrics Grid
-        DrawCard(D2D1::RectF(x, y, x + w, y + 156.0f));
-        DrawTxt(L"内置监控模块（点击即实时增减）", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.20f, 0.86f, 0.62f, 1));
-        struct ModItem { const wchar_t* name; bool on; int id; };
-        ModItem mods[9] = {
-            { L"CPU 负载", cfg_->showCpu, 10 }, { L"GPU 负载", cfg_->showGpu, 11 }, { L"内存占用", cfg_->showRam, 12 },
-            { L"下载网速", cfg_->showNetDown, 13 }, { L"上传网速", cfg_->showNetUp, 14 }, { L"磁盘活动", cfg_->showDisk, 15 },
-            { L"电池电量", cfg_->showBattery, 16 }, { L"实时时钟", cfg_->showClock, 17 }, { L"Ping 延迟", cfg_->showPing, 18 }
+    float PaintModulesTab(float x, float y, float w, float viewH,
+                          ID2D1SolidColorBrush* bWhite, ID2D1SolidColorBrush* bMuted, ID2D1SolidColorBrush* bAcc) {
+        rt_->DrawTextW(L"监控模块与自定义命令", 10, fH1_, D2D1::RectF(x, y, x + 320, y + 32), bWhite);
+        y += 44.0f;
+
+        // Built-in modules grid
+        DrawCard(x, y, w, 164, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        rt_->DrawTextW(L"内置实时监控项（点击切换显示）", 15, fH2_, D2D1::RectF(x + 16, y + 10, x + 320, y + 30), bAcc);
+
+        struct ModChip { const wchar_t* name; bool on; };
+        ModChip chips[9] = {
+            { L"CPU 负载", cfg_->showCpu },
+            { L"GPU 负载", cfg_->showGpu },
+            { L"内存占用", cfg_->showRam },
+            { L"下载网速", cfg_->showNetDown },
+            { L"上传网速", cfg_->showNetUp },
+            { L"磁盘活动", cfg_->showDisk },
+            { L"电池电量", cfg_->showBattery },
+            { L"实时时钟", cfg_->showClock },
+            { L"Ping 延迟", cfg_->showPing }
         };
-        float mw = (w - 32 - 16) / 3.0f;
+        float cw = (w - 32 - 20) / 3.0f;
         for (int i = 0; i < 9; ++i) {
             int col = i % 3, row = i / 3;
-            D2D1_RECT_F mr = D2D1::RectF(x + 16 + col * (mw + 8), y + 40 + row * 36, x + 16 + col * (mw + 8) + mw, y + 70 + row * 36);
-            DrawPillButton(mr, std::wstring(mods[i].on ? L"✓ " : L"+ ") + mods[i].name, mods[i].on, ACT_TOGGLE, mods[i].id, D2D1::ColorF(0.20f, 0.84f, 0.60f, 1));
+            float mx = x + 16 + col * (cw + 10);
+            float my = y + 38 + row * 39;
+            DrawCard(mx, my, cw, 32,
+                chips[i].on ? D2D1::ColorF(0.16f, 0.66f, 0.52f, 0.28f) : D2D1::ColorF(1, 1, 1, 0.04f),
+                chips[i].on ? D2D1::ColorF(0.28f, 0.88f, 0.68f, 0.8f) : D2D1::ColorF(1, 1, 1, 0.12f), 9.0f);
+            std::wstring lbl = std::wstring(chips[i].on ? L"✓ " : L"+ ") + chips[i].name;
+            rt_->DrawTextW(lbl.c_str(), (UINT32)lbl.size(), fCenter_, D2D1::RectF(mx, my, mx + cw, my + 32), chips[i].on ? bWhite : bMuted);
+            hits_.push_back({ D2D1::RectF(mx, my, mx + cw, my + 32), ACT_TOGGLE_MOD, i, true });
         }
-        y += 168.0f;
+        y += 178.0f;
 
-        // Card 5: Ping host & Custom CMD Modules
-        float cmH = 160.0f + cfg_->customModules.size() * 28.0f;
-        DrawCard(D2D1::RectF(x, y, x + w, y + cmH));
-        DrawTxt(L"Ping 地址与自定义命令模块", fTitle_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 32), D2D1::ColorF(0.95f, 0.60f, 0.88f, 1));
-        DrawTxt(L"Ping 主机：", fSmall_, D2D1::RectF(x + 16, y + 40, x + 92, y + 64), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        DrawTxt(L"名称：", fSmall_, D2D1::RectF(x + 16, y + 76, x + 64, y + 100), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        DrawTxt(L"单位：", fSmall_, D2D1::RectF(x + 206, y + 76, x + 252, y + 100), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        DrawTxt(L"命令：", fSmall_, D2D1::RectF(x + 16, y + 112, x + 64, y + 136), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
+        // Custom modules list + native edit inputs
+        DrawCard(x, y, w, 300, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
+        rt_->DrawTextW(L"自定义监控模块（静默执行 CMD/PowerShell 并显示首行）", 28, fH2_, D2D1::RectF(x + 16, y + 10, x + w - 16, y + 30), bAcc);
 
-        // Position native EDIT controls cleanly inside the card
-        auto posEdit = [&](HWND e, float ex, float ey, float ew, float eh) {
-            if (!e) return;
-            bool inView = (ey > -10 && ey < 700);
-            ShowWindow(e, inView ? SW_SHOW : SW_HIDE);
-            if (inView) MoveWindow(e, (int)ex, (int)ey, (int)ew, (int)eh, TRUE);
-        };
-        posEdit(hEditPing_,  x + 94,  y + 40, 180, 24);
-        posEdit(hEditCName_, x + 66,  y + 76, 130, 24);
-        posEdit(hEditCUnit_, x + 254, y + 76, 86,  24);
-        posEdit(hEditCCmd_,  x + 66,  y + 112, w - 168, 24);
-        DrawPillButton(D2D1::RectF(x + w - 92, y + 110, x + w - 16, y + 138), L"+ 添加", true, ACT_ADD_CUSTOM, 0);
-
-        float cy = y + 148.0f;
-        for (size_t i = 0; i < cfg_->customModules.size(); ++i) {
-            const auto& cm = cfg_->customModules[i];
-            DrawTxt(cm.name + L"  [" + cm.command + L"] " + cm.unit, fSmall_, D2D1::RectF(x + 20, cy, x + w - 84, cy + 24), D2D1::ColorF(0.86f, 0.90f, 0.96f, 1));
-            DrawPillButton(D2D1::RectF(x + w - 76, cy + 1, x + w - 16, cy + 23), L"删除", false, ACT_DEL_CUSTOM, (int)i, D2D1::ColorF(0.96f, 0.36f, 0.46f, 1));
-            cy += 28.0f;
-        }
-        y += cmH + 24.0f;
-        return y - y0;
-    }
-
-    float RenderGeneralTab(float x, float y0, float w) {
-        float y = y0;
-
-        // Close behavior card
-        DrawCard(D2D1::RectF(x, y, x + w, y + 134.0f));
-        DrawTxt(L"关闭主面板窗口时的行为", fTitle_, D2D1::RectF(x + 16, y + 12, x + w - 16, y + 34), D2D1::ColorF(0.22f, 0.78f, 1.0f, 1));
-        DrawTxt(L"选择点击本窗口右上角「×」后是隐藏到系统托盘，还是直接退出程序：", fSmall_, D2D1::RectF(x + 16, y + 38, x + w - 16, y + 58), D2D1::ColorF(0.60f, 0.68f, 0.80f, 1));
-        float bw = (w - 44) * 0.5f;
-        DrawPillButton(D2D1::RectF(x + 16, y + 66, x + 16 + bw, y + 114), L"最小化隐藏到任务栏托盘（推荐）", cfg_->closeToTray, ACT_CLOSE_MODE, 1);
-        DrawPillButton(D2D1::RectF(x + 28 + bw, y + 66, x + 28 + bw * 2, y + 114), L"关闭窗口时直接退出程序", !cfg_->closeToTray, ACT_CLOSE_MODE, 0);
-        y += 148.0f;
-
-        // Startup & Tray quick actions card
-        DrawCard(D2D1::RectF(x, y, x + w, y + 178.0f));
-        DrawTxt(L"启动与快捷控制", fTitle_, D2D1::RectF(x + 16, y + 12, x + w - 16, y + 34), D2D1::ColorF(0.95f, 0.98f, 1.0f, 1));
-        DrawToggleRow(x + 16, y + 42, w - 32, L"Windows 开机自动启动（静默启动到托盘与悬浮窗）", cfg_->autoStart, 5);
-        DrawToggleRow(x + 16, y + 80, w - 32, L"显示桌面液态玻璃悬浮窗", cfg_->showOverlay, 6);
-
-        DrawPillButton(D2D1::RectF(x + 16, y + 124, x + 196, y + 160), L"重置悬浮窗位置与大小", false, ACT_RESET_POS, 0);
-        DrawPillButton(D2D1::RectF(x + 210, y + 124, x + 360, y + 160), L"彻底退出程序", true, ACT_EXIT, 0, D2D1::ColorF(0.96f, 0.34f, 0.44f, 1));
-        y += 192.0f;
-
-        // Tips card
-        DrawCard(D2D1::RectF(x, y, x + w, y + 118.0f));
-        DrawTxt(L"实用小贴士", fTitle_, D2D1::RectF(x + 16, y + 12, x + w - 16, y + 34), D2D1::ColorF(0.20f, 0.86f, 0.62f, 1));
-        DrawTxt(L"• 双击右下角系统托盘图标可随时唤出本硬件信息与设置面板；右键托盘图标可直接退出程序。", fSmall_, D2D1::RectF(x + 16, y + 40, x + w - 16, y + 60), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        DrawTxt(L"• 在悬浮窗上按住 Ctrl + 鼠标滚轮 可快捷缩放大小；拖动到屏幕左/右/上边缘可自动磁吸隐藏。", fSmall_, D2D1::RectF(x + 16, y + 62, x + w - 16, y + 82), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        DrawTxt(L"• 悬浮窗默认关闭背景大阴影，并支持「自动反色描边 / 白字包黑边 / 黑字包白边」，在任意壁纸下都清晰锐利。", fSmall_, D2D1::RectF(x + 16, y + 84, x + w - 16, y + 104), D2D1::ColorF(0.75f, 0.82f, 0.92f, 1));
-        y += 136.0f;
-
-        return y - y0;
-    }
-
-    void ApplySliderDrag(int slot, float mouseX) {
-        if (!cfg_ || slot < 0 || slot > 2) return;
-        float left = sliderRects_[slot].left + 8.0f;
-        float right = sliderRects_[slot].right - 8.0f;
-        float r = std::clamp((mouseX - left) / std::max(1.0f, right - left), 0.0f, 1.0f);
-        if (slot == 0) cfg_->scale = 0.65f + r * 1.35f;
-        else if (slot == 1) cfg_->transparency = r;
-        else if (slot == 2) cfg_->refraction = r * 120.0f;
-        cfg_->Save();
-        if (onChanged_) onChanged_(false);
-        InvalidateRect(hwnd_, nullptr, FALSE);
-    }
-
-    void CopyReportToClipboard() {
-        std::wstring text = hwReport_.FormatClipboardReport();
-        if (OpenClipboard(hwnd_)) {
-            EmptyClipboard();
-            size_t bytes = (text.size() + 1) * sizeof(wchar_t);
-            HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes);
-            if (hMem) {
-                memcpy(GlobalLock(hMem), text.c_str(), bytes);
-                GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
+        float ly = y + 38;
+        if (cfg_->customModules.empty()) {
+            rt_->DrawTextW(L"暂无自定义模块，可在下方输入名称与命令添加（例如显卡温度 nvidia-smi）", 37, fSmall_,
+                D2D1::RectF(x + 16, ly + 20, x + w - 16, ly + 50), bMuted);
+        } else {
+            for (size_t i = 0; i < cfg_->customModules.size() && i < 4; ++i) {
+                const auto& cm = cfg_->customModules[i];
+                DrawCard(x + 16, ly, w - 32, 28, D2D1::ColorF(1, 1, 1, 0.05f), D2D1::ColorF(1, 1, 1, 0.10f), 7.0f);
+                std::wstring line = cm.name + L"  [" + cm.command + L"]";
+                rt_->DrawTextW(line.c_str(), (UINT32)line.size(), fSmall_, D2D1::RectF(x + 26, ly, x + w - 82, ly + 28), bWhite);
+                D2D1_RECT_F delR = D2D1::RectF(x + w - 72, ly + 3, x + w - 22, ly + 25);
+                DrawCard(delR.left, delR.top, 50, 22, D2D1::ColorF(0.90f, 0.28f, 0.35f, 0.35f), D2D1::ColorF(1, 0.4f, 0.45f, 0.7f), 6.0f);
+                rt_->DrawTextW(L"删除", 2, fCenter_, delR, bWhite);
+                hits_.push_back({ delR, ACT_DEL_CUSTOM, (int)i, true });
+                ly += 33;
             }
-            CloseClipboard();
         }
-        toastMsg_ = L"✓ 已复制硬件配置报告";
-        toastExpireTick_ = GetTickCount64() + 2400;
-        InvalidateRect(hwnd_, nullptr, FALSE);
+
+        // Position native EDIT controls in physical pixels scaled cleanly from DIPs
+        PlaceEditDip(hEditName_, lastEditNameRc_, x + 16, y + 184, 145, 26, viewH);
+        PlaceEditDip(hEditUnit_, lastEditUnitRc_, x + 172, y + 184, 84, 26, viewH);
+        PlaceEditDip(hEditCmd_,  lastEditCmdRc_,  x + 16, y + 222, w - 32, 26, viewH);
+
+        D2D1_RECT_F addR = D2D1::RectF(x + 270, y + 183, x + 390, y + 211);
+        DrawCard(addR.left, addR.top, 120, 28, D2D1::ColorF(0.22f, 0.62f, 1.0f, 0.85f), D2D1::ColorF(0.45f, 0.82f, 1.0f, 0.9f), 8.0f);
+        rt_->DrawTextW(L"+ 添加模块", 6, fCenter_, addR, bWhite);
+        hits_.push_back({ addR, ACT_ADD_CUSTOM, 0, true });
+
+        rt_->DrawTextW(L"示例：nvidia-smi --query-gpu=temperature.gpu --format=csv,noheader", 66, fSmall_,
+            D2D1::RectF(x + 16, y + 258, x + w - 16, y + 282), bMuted);
+
+        return y + 312.0f;
     }
 
-    void HandleClick(const HitRect& hr, float mx) {
-        if (!cfg_) return;
-        bool shapeChanged = false;
-        switch (hr.kind) {
-            case ACT_TAB:
-                activeTab_ = hr.param;
-                scrollY_ = 0.0f;
-                SyncChildEditVisibility();
+    void ApplySliderAt(float mxDip) {
+        for (const auto& s : sliders_) {
+            if (s.sliderId == draggingSlider_) {
+                float trackL = s.track.left + 6.0f;
+                float trackR = s.track.right - 6.0f;
+                float t = std::clamp((mxDip - trackL) / std::max(1.0f, trackR - trackL), 0.0f, 1.0f);
+                if (s.sliderId == 1) cfg_->scale = 0.65f + t * 1.35f;
+                else if (s.sliderId == 2) cfg_->transparency = t;
+                else if (s.sliderId == 3) cfg_->refraction = t * 120.0f;
+                else if (s.sliderId == 4) {
+                    static constexpr int kFpsStops[8] = { 15, 30, 45, 60, 90, 120, 144, 0 };
+                    int idx = std::clamp((int)std::round(t * 7.0f), 0, 7);
+                    cfg_->renderFps = kFpsStops[idx];
+                } else if (s.sliderId == 5) {
+                    int ms = 200 + (int)std::round(t * 28.0f) * 100;
+                    cfg_->sampleIntervalMs = std::clamp(ms, 200, 3000);
+                }
+                cfg_->Save();
+                if (onChanged_) onChanged_(false);
+                InvalidateRect(hwnd_, nullptr, FALSE);
                 break;
-            case ACT_COPY_HW:
-                CopyReportToClipboard();
+            }
+        }
+    }
+
+    bool IsPointInteractive(float mxDip, float myDip) const {
+        for (const auto& s : sliders_) {
+            if (mxDip >= s.track.left && mxDip <= s.track.right && myDip >= s.track.top && myDip <= s.track.bottom) {
+                if (mxDip >= lastSideW_ && myDip >= 0.0f && myDip <= lastViewH_) return true;
+            }
+        }
+        for (const auto& h : hits_) {
+            if (h.inContentArea && (mxDip < lastSideW_ || myDip < 0.0f || myDip > lastViewH_)) continue;
+            if (mxDip >= h.rect.left && mxDip <= h.rect.right && myDip >= h.rect.top && myDip <= h.rect.bottom) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void HandleClick(float mxDip, float myDip) {
+        for (const auto& s : sliders_) {
+            if (mxDip >= lastSideW_ && mxDip >= s.track.left && mxDip <= s.track.right && myDip >= s.track.top && myDip <= s.track.bottom) {
+                draggingSlider_ = s.sliderId;
+                SetCapture(hwnd_);
+                ApplySliderAt(mxDip);
+                return;
+            }
+        }
+        for (const auto& h : hits_) {
+            if (h.inContentArea && (mxDip < lastSideW_ || myDip < 0.0f || myDip > lastViewH_)) continue;
+            if (mxDip >= h.rect.left && mxDip <= h.rect.right && myDip >= h.rect.top && myDip <= h.rect.bottom) {
+                ExecuteAction(h.actionId, h.param);
+                return;
+            }
+        }
+    }
+
+    void ExecuteAction(int act, int param) {
+        bool shapeChanged = false;
+        switch (act) {
+            case ACT_TAB:
+                activeTab_ = param;
+                scrollY_ = 0.0f;
+                UpdateChildEditsVisibility();
+                InvalidateRect(hwnd_, nullptr, FALSE);
+                return;
+            case ACT_OPEN_WEBSITE:
+                ShellExecuteW(hwnd_, L"open", L"https://www.iLyk.top", nullptr, nullptr, SW_SHOWNORMAL);
+                return;
+            case ACT_OPEN_GITHUB:
+                ShellExecuteW(hwnd_, L"open", L"https://github.com/iLyktop", nullptr, nullptr, SW_SHOWNORMAL);
                 return;
             case ACT_REFRESH_HW:
-                hwReport_ = HardwareInspector::ReadAll();
-                toastMsg_ = L"✓ 硬件信息已刷新";
-                toastExpireTick_ = GetTickCount64() + 1800;
-                break;
-            case ACT_SHAPE:
-                cfg_->shape = (WidgetShape)hr.param;
-                shapeChanged = true;
-                break;
-            case ACT_THEME:
-                cfg_->themeMode = (ThemeMode)hr.param;
-                break;
-            case ACT_OUTLINE:
-                cfg_->textOutlineMode = (TextOutlineMode)hr.param;
-                break;
-            case ACT_SLIDER:
-                activeSlider_ = hr.param;
-                SetCapture(hwnd_);
-                ApplySliderDrag(activeSlider_, mx);
+                hw_ = WindowsHardwareInventory::Collect();
+                ShowToast(L"硬件信息已刷新");
                 return;
-            case ACT_TOGGLE:
-                switch (hr.param) {
-                    case 1: cfg_->alwaysOnTop = !cfg_->alwaysOnTop; break;
-                    case 2: cfg_->edgeAutoHide = !cfg_->edgeAutoHide; break;
-                    case 3: cfg_->enableShadow = !cfg_->enableShadow; break;
-                    case 4: cfg_->clickThrough = !cfg_->clickThrough; break;
-                    case 5:
-                        cfg_->autoStart = !cfg_->autoStart;
-                        AppConfig::ApplyAutoStart(cfg_->autoStart);
-                        break;
-                    case 6: cfg_->showOverlay = !cfg_->showOverlay; break;
-                    case 10: cfg_->showCpu = !cfg_->showCpu; break;
-                    case 11: cfg_->showGpu = !cfg_->showGpu; break;
-                    case 12: cfg_->showRam = !cfg_->showRam; break;
-                    case 13: cfg_->showNetDown = !cfg_->showNetDown; break;
-                    case 14: cfg_->showNetUp = !cfg_->showNetUp; break;
-                    case 15: cfg_->showDisk = !cfg_->showDisk; break;
-                    case 16: cfg_->showBattery = !cfg_->showBattery; break;
-                    case 17: cfg_->showClock = !cfg_->showClock; break;
-                    case 18: cfg_->showPing = !cfg_->showPing; break;
+            case ACT_COPY_HW: {
+                std::wstring txt = hw_.ToSummaryText();
+                if (OpenClipboard(hwnd_)) {
+                    EmptyClipboard();
+                    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (txt.size() + 1) * sizeof(wchar_t));
+                    if (hg) {
+                        memcpy(GlobalLock(hg), txt.c_str(), (txt.size() + 1) * sizeof(wchar_t));
+                        GlobalUnlock(hg);
+                        SetClipboardData(CF_UNICODETEXT, hg);
+                    }
+                    CloseClipboard();
+                    ShowToast(L"硬件配置已复制到剪贴板");
+                }
+                return;
+            }
+            case ACT_SET_SHAPE: cfg_->shape = (WidgetShape)param; shapeChanged = true; break;
+            case ACT_SET_THEME: cfg_->themeMode = (ThemeMode)param; break;
+            case ACT_TOGGLE_OUTLINE: cfg_->textOutline = !cfg_->textOutline; break;
+            case ACT_TOGGLE_OVERLAY: cfg_->showOverlay = !cfg_->showOverlay; break;
+            case ACT_TOGGLE_TOPMOST: cfg_->alwaysOnTop = !cfg_->alwaysOnTop; break;
+            case ACT_TOGGLE_AUTOHIDE: cfg_->edgeAutoHide = !cfg_->edgeAutoHide; break;
+            case ACT_TOGGLE_CLOSE_TRAY: cfg_->closeToTray = !cfg_->closeToTray; break;
+            case ACT_TOGGLE_AUTOSTART:
+                cfg_->autoStart = !cfg_->autoStart;
+                AppConfig::ApplyAutoStart(cfg_->autoStart);
+                ShowToast(cfg_->autoStart ? L"已开启开机自启动" : L"已关闭开机自启动");
+                break;
+            case ACT_TOGGLE_MOD:
+                switch (param) {
+                    case 0: cfg_->showCpu = !cfg_->showCpu; break;
+                    case 1: cfg_->showGpu = !cfg_->showGpu; break;
+                    case 2: cfg_->showRam = !cfg_->showRam; break;
+                    case 3: cfg_->showNetDown = !cfg_->showNetDown; break;
+                    case 4: cfg_->showNetUp = !cfg_->showNetUp; break;
+                    case 5: cfg_->showDisk = !cfg_->showDisk; break;
+                    case 6: cfg_->showBattery = !cfg_->showBattery; break;
+                    case 7: cfg_->showClock = !cfg_->showClock; break;
+                    case 8: cfg_->showPing = !cfg_->showPing; break;
                 }
                 break;
             case ACT_ADD_CUSTOM: {
-                wchar_t nb[64]{}, cb[256]{}, ub[32]{};
-                GetWindowTextW(hEditCName_, nb, 64);
-                GetWindowTextW(hEditCCmd_, cb, 256);
-                GetWindowTextW(hEditCUnit_, ub, 32);
-                if (wcslen(nb) > 0 && wcslen(cb) > 0) {
-                    CustomModule cm;
-                    cm.name = nb; cm.command = cb; cm.unit = ub;
-                    cm.intervalSec = 5; cm.enabled = true;
-                    cfg_->customModules.push_back(cm);
-                    SetWindowTextW(hEditCName_, L"");
-                    SetWindowTextW(hEditCCmd_, L"");
-                    SetWindowTextW(hEditCUnit_, L"");
-                    toastMsg_ = L"✓ 已添加自定义模块";
-                    toastExpireTick_ = GetTickCount64() + 1800;
+                wchar_t n[64]{}, u[32]{}, c[256]{};
+                GetWindowTextW(hEditName_, n, 64);
+                GetWindowTextW(hEditUnit_, u, 32);
+                GetWindowTextW(hEditCmd_, c, 256);
+                if (wcslen(n) > 0 && wcslen(c) > 0) {
+                    cfg_->customModules.push_back({ n, c, u, 5, true });
+                    SetWindowTextW(hEditName_, L"");
+                    SetWindowTextW(hEditUnit_, L"");
+                    SetWindowTextW(hEditCmd_, L"");
+                    ShowToast(L"已添加自定义监控模块");
                 }
                 break;
             }
             case ACT_DEL_CUSTOM:
-                if (hr.param >= 0 && hr.param < (int)cfg_->customModules.size()) {
-                    cfg_->customModules.erase(cfg_->customModules.begin() + hr.param);
+                if (param >= 0 && param < (int)cfg_->customModules.size()) {
+                    cfg_->customModules.erase(cfg_->customModules.begin() + param);
                 }
                 break;
-            case ACT_CLOSE_MODE:
-                cfg_->closeToTray = (hr.param != 0);
-                break;
-            case ACT_RESET_POS:
-                if (onResetPos_) onResetPos_();
-                toastMsg_ = L"✓ 已重置悬浮窗位置";
-                toastExpireTick_ = GetTickCount64() + 1800;
-                InvalidateRect(hwnd_, nullptr, FALSE);
-                return;
-            case ACT_EXIT:
+            case ACT_EXIT_APP:
                 if (onExit_) onExit_();
-                return;
-            default:
                 return;
         }
         cfg_->Save();
@@ -846,107 +930,98 @@ private:
 
         switch (msg) {
             case WM_CREATE:
+                self->UpdateDpiFromWindow();
                 self->InitGraphics();
-                SetTimer(hwnd, 901, 1000, nullptr);
                 return 0;
             case WM_GETMINMAXINFO: {
                 auto* mmi = (MINMAXINFO*)lp;
-                mmi->ptMinTrackSize.x = 760;
-                mmi->ptMinTrackSize.y = 560;
+                mmi->ptMinTrackSize.x = (LONG)std::round(740.0f * self->dpiScale_);
+                mmi->ptMinTrackSize.y = (LONG)std::round(480.0f * self->dpiScale_);
                 return 0;
             }
-            case WM_SIZE:
-                if (self->rt_) {
-                    self->rt_->Resize(D2D1::SizeU(LOWORD(lp), HIWORD(lp)));
+            case WM_SIZE: {
+                UINT pw = LOWORD(lp);
+                UINT ph = HIWORD(lp);
+                if (self->rt_ && pw > 0 && ph > 0) {
+                    self->rt_->Resize(D2D1::SizeU(pw, ph));
                 }
                 InvalidateRect(hwnd, nullptr, FALSE);
                 return 0;
-            case WM_TIMER:
-                if (wp == 901 && IsWindowVisible(hwnd)) {
-                    InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            case WM_DPICHANGED: {
+                UINT newDpi = HIWORD(wp);
+                if (newDpi >= 96) {
+                    self->dpi_ = (float)newDpi;
+                    self->dpiScale_ = self->dpi_ / 96.0f;
+                    if (self->rt_) self->rt_->SetDpi(self->dpi_, self->dpi_);
+                    self->RebuildEditFont();
+                }
+                RECT* suggested = (RECT*)lp;
+                if (suggested) {
+                    SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
+                        suggested->right - suggested->left, suggested->bottom - suggested->top,
+                        SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return 0;
+            }
+            case WM_PAINT: {
+                PAINTSTRUCT ps{};
+                BeginPaint(hwnd, &ps);
+                self->Paint();
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+            case WM_ERASEBKGND:
+                return 1;
+            case WM_LBUTTONDOWN: {
+                float mxDip = (float)GET_X_LPARAM(lp) / self->dpiScale_;
+                float myDip = (float)GET_Y_LPARAM(lp) / self->dpiScale_;
+                self->HandleClick(mxDip, myDip);
+                return 0;
+            }
+            case WM_MOUSEMOVE: {
+                float mxDip = (float)GET_X_LPARAM(lp) / self->dpiScale_;
+                float myDip = (float)GET_Y_LPARAM(lp) / self->dpiScale_;
+                if (self->draggingSlider_ != 0) {
+                    self->ApplySliderAt(mxDip);
+                } else {
+                    self->hoverInteractive_ = self->IsPointInteractive(mxDip, myDip);
                 }
                 return 0;
-            case WM_CTLCOLOREDIT: {
-                HDC hdc = (HDC)wp;
-                SetTextColor(hdc, RGB(236, 244, 255));
-                SetBkColor(hdc, RGB(15, 23, 42));
-                return (LRESULT)self->editBgBrush_;
             }
-            case WM_COMMAND:
-                if (LOWORD(wp) == 4001 && HIWORD(wp) == EN_KILLFOCUS && self->cfg_) {
-                    wchar_t buf[128] = {0};
-                    GetWindowTextW(self->hEditPing_, buf, 128);
-                    if (wcslen(buf) > 0) {
-                        self->cfg_->pingHost = buf;
-                        self->cfg_->Save();
-                        if (self->onChanged_) self->onChanged_(false);
-                    }
+            case WM_SETCURSOR:
+                if (LOWORD(lp) == HTCLIENT) {
+                    SetCursor(LoadCursorW(nullptr, self->hoverInteractive_ ? IDC_HAND : IDC_ARROW));
+                    return TRUE;
+                }
+                break;
+            case WM_LBUTTONUP:
+                if (self->draggingSlider_ != 0) {
+                    self->draggingSlider_ = 0;
+                    ReleaseCapture();
                 }
                 return 0;
             case WM_MOUSEWHEEL: {
                 int delta = GET_WHEEL_DELTA_WPARAM(wp);
-                self->scrollY_ = std::clamp(self->scrollY_ - (delta / 120.0f) * 48.0f, 0.0f, self->maxScrollY_);
+                self->scrollY_ = std::clamp(self->scrollY_ - delta * 0.45f, 0.0f, self->maxScroll_);
                 InvalidateRect(hwnd, nullptr, FALSE);
-                return 0;
-            }
-            case WM_MOUSEMOVE: {
-                float mx = (float)GET_X_LPARAM(lp);
-                float my = (float)GET_Y_LPARAM(lp);
-                if (self->activeSlider_ >= 0) {
-                    self->ApplySliderDrag(self->activeSlider_, mx);
-                    return 0;
-                }
-                int found = -1;
-                for (int i = (int)self->hits_.size() - 1; i >= 0; --i) {
-                    const auto& r = self->hits_[i].rect;
-                    if (mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom) {
-                        found = i;
-                        break;
-                    }
-                }
-                if (found != self->hoverIdx_) {
-                    self->hoverIdx_ = found;
-                    SetCursor(LoadCursorW(nullptr, found >= 0 ? IDC_HAND : IDC_ARROW));
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                }
-                return 0;
-            }
-            case WM_LBUTTONDOWN: {
-                float mx = (float)GET_X_LPARAM(lp);
-                float my = (float)GET_Y_LPARAM(lp);
-                for (int i = (int)self->hits_.size() - 1; i >= 0; --i) {
-                    const auto& r = self->hits_[i].rect;
-                    if (mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom) {
-                        self->HandleClick(self->hits_[i], mx);
-                        break;
-                    }
-                }
-                return 0;
-            }
-            case WM_LBUTTONUP:
-                if (self->activeSlider_ >= 0) {
-                    self->activeSlider_ = -1;
-                    ReleaseCapture();
-                }
-                return 0;
-            case WM_PAINT: {
-                PAINTSTRUCT ps;
-                BeginPaint(hwnd, &ps);
-                self->Render();
-                EndPaint(hwnd, &ps);
                 return 0;
             }
             case WM_CLOSE:
                 if (self->cfg_ && self->cfg_->closeToTray) {
                     ShowWindow(hwnd, SW_HIDE);
-                    if (self->onHideToTray_) self->onHideToTray_();
+                    return 0;
                 } else {
                     if (self->onExit_) self->onExit_();
+                    return 0;
                 }
-                return 0;
             case WM_DESTROY:
-                KillTimer(hwnd, 901);
-                self->ReleaseGraphics();
+                SafeRelease(self->rt_);
+                SafeRelease(self->fH1_); SafeRelease(self->fH2_); SafeRelease(self->fBody_);
+                SafeRelease(self->fBold_); SafeRelease(self->fSmall_); SafeRelease(self->fCenter_);
+                SafeRelease(self->dwrite_); SafeRelease(self->d2dFactory_);
+                if (self->uiFont_) { DeleteObject(self->uiFont_); self->uiFont_ = nullptr; }
                 self->hwnd_ = nullptr;
                 return 0;
         }
