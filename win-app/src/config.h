@@ -57,6 +57,7 @@ struct AppConfig {
     bool showOverlay = true;
     bool alwaysOnTop = true;
     bool edgeAutoHide = true;
+    bool clampToScreen = false;    // 禁止拖出屏幕边缘（仅贴边不越界）
     bool clickThrough = false;
     bool closeToTray = true;       // 关闭主窗口时隐藏到任务栏托盘
     bool autoStart = false;
@@ -112,6 +113,7 @@ struct AppConfig {
         writeInt(L"Behavior", L"ShowOverlay", showOverlay ? 1 : 0);
         writeInt(L"Behavior", L"AlwaysOnTop", alwaysOnTop ? 1 : 0);
         writeInt(L"Behavior", L"EdgeAutoHide", edgeAutoHide ? 1 : 0);
+        writeInt(L"Behavior", L"ClampToScreen", clampToScreen ? 1 : 0);
         writeInt(L"Behavior", L"CloseToTray", closeToTray ? 1 : 0);
         writeInt(L"Behavior", L"AutoStart", autoStart ? 1 : 0);
         writeInt(L"Behavior", L"OrbMetricIndex", orbMetricIndex);
@@ -170,6 +172,7 @@ struct AppConfig {
         showOverlay = readInt(L"Behavior", L"ShowOverlay", 1) != 0;
         alwaysOnTop = readInt(L"Behavior", L"AlwaysOnTop", 1) != 0;
         edgeAutoHide = readInt(L"Behavior", L"EdgeAutoHide", 1) != 0;
+        clampToScreen = readInt(L"Behavior", L"ClampToScreen", 0) != 0;
         closeToTray = readInt(L"Behavior", L"CloseToTray", 1) != 0;
         autoStart = readInt(L"Behavior", L"AutoStart", 0) != 0;
         orbMetricIndex = std::clamp(readInt(L"Behavior", L"OrbMetricIndex", 0), 0, 3);

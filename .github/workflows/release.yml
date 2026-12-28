@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.3.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.6.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -61,7 +61,7 @@ jobs:
             echo "WARNING: Secret missing, generated temporary keystore."
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.5.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.6.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,15 +71,11 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.5 (\`iLykHardwareMonitor_v2.2.5.apk\`)
-          - **全新深色液态毛玻璃悬浮底部栏**：
-            - Android 12+ 启用硬件 \`RenderEffect\` 单趟实时高斯模糊采样下方内容 + 青白流光高光边
-            - Android 8~11（如 Android 9 手表）自动呈现高质感深玻磨砂渐变，零报错极致流畅
-            - 支持单击切换、140ms 长按气泡四向放大、横向跟手拖动切换与触觉反馈
-          - **彻底修复无法覆盖安装问题**：CI 已改用固定 GitHub Secret 签名证书（\`RELEASE_KEYSTORE_BASE64\`），从 \`v2.2.5\` 起只需最后卸载旧版**这一次**，后续所有新版本均可直接覆盖安装并保留设置！
-          - 包含 \`v2.2.4\` 的 \`200 ms ~ 5000 ms\` 自由采样频率滑块与 5 档预设
-
-          ### Windows 端 v2.2.3 (\`LiquidGlassMonitor_Win64_v2.2.3.zip\`)
-          - 竖向胶囊已内置 8 方向反色包边（黑字包白边 / 白字包黑边）并修复拖动变灰 Bug
-          - 独立「悬浮窗字体大小」滑块 + 深色圆角自定义输入框" \
+            --notes "### 双端 v2.2.6 全新 Logo 焕新 + 防拖出边缘选项
+          - **Windows 端 v2.2.6 (\`LiquidGlassMonitor_Win64_v2.2.6.zip\`)**：
+            - 嵌入全新多尺寸圆角「硬件工具箱」图标（\`16px ~ 256px\`），同步更新 exe 图标、控制面板标题栏/任务栏图标与右下角系统托盘图标
+            - **新增「禁止拖出屏幕边缘」开关**：开启后悬浮窗只能紧贴屏幕边缘停靠，绝不越界哪怕 1 像素，防止手滑拖进边缘出不来（配置项 \`[Behavior] ClampToScreen\`）
+          - **Android 端 v2.2.6 (\`iLykHardwareMonitor_v2.2.6.apk\`)**：
+            - 全密度 \`mdpi ~ xxxhdpi\` 更新全新圆角矩形与圆形桌面图标，适配手表与手机
+            - 延续 \`v2.2.5\` 固定签名密钥（可直接覆盖安装 \`v2.2.5\`！）与深色液态毛玻璃悬浮底部栏" \
             --latest

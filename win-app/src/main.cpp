@@ -103,7 +103,24 @@ struct AppState {
         return mi.rcWork;
     }
 
+    void ClampAnchorToWorkArea() {
+        RECT wa = GetCurrentMonitorWorkArea();
+        float minX = (float)wa.left;
+        float maxX = std::max(minX, (float)(wa.right - glassW));
+        float minY = (float)wa.top;
+        float maxY = std::max(minY, (float)(wa.bottom - glassH));
+        anchorX = std::clamp(anchorX, minX, maxX);
+        anchorY = std::clamp(anchorY, minY, maxY);
+    }
+
     void DetectDockEdge() {
+        if (cfg.clampToScreen) {
+            ClampAnchorToWorkArea();
+            dockEdge = DockEdge::None;
+            isTucked = false;
+            phys.hideTarget = 0.0f;
+            return;
+        }
         if (!cfg.edgeAutoHide) {
             dockEdge = DockEdge::None;
             isTucked = false;
@@ -363,6 +380,9 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 
                 g_app.anchorX = g_app.dragStartAnchorX + (cur.x - g_app.dragStartCursor.x);
                 g_app.anchorY = g_app.dragStartAnchorY + (cur.y - g_app.dragStartCursor.y);
+                if (g_app.cfg.clampToScreen) {
+                    g_app.ClampAnchorToWorkArea();
+                }
                 g_app.dockEdge = DockEdge::None;
                 g_app.phys.hideTarget = 0.0f;
                 g_app.phys.FeedDragVelocity(g_app.lastDragVx / g_app.dpi, g_app.lastDragVy / g_app.dpi);
@@ -493,11 +513,19 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_app.anchorX = (float)g_app.cfg.posX;
     g_app.anchorY = (float)g_app.cfg.posY;
 
+    HICON appIconBig = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+    if (!appIconBig) appIconBig = LoadIconW(hInst, MAKEINTRESOURCEW(1));
+    if (!appIconBig) appIconBig = LoadIconW(nullptr, IDI_APPLICATION);
+    HICON appIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
+    if (!appIconSm) appIconSm = appIconBig;
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_DBLCLKS;
     wc.lpfnWndProc = MainWndProc;
     wc.hInstance = hInst;
+    wc.hIcon = appIconBig;
+    wc.hIconSm = appIconSm;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.lpszClassName = L"LiquidGlassMonitorWnd";
     RegisterClassExW(&wc);
@@ -523,7 +551,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_app.nid.uID = 1;
     g_app.nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_app.nid.uCallbackMessage = WM_TRAYICON;
-    g_app.nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    g_app.nid.hIcon = appIconSm;
     wcscpy_s(g_app.nid.szTip, L"LiquidGlass Monitor (点击打开硬件中心 / 右键菜单)");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 

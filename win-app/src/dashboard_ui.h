@@ -56,6 +56,8 @@ public:
             wc.style = CS_HREDRAW | CS_VREDRAW;
             wc.lpfnWndProc = WndProc;
             wc.hInstance = hInst;
+            wc.hIcon = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+            wc.hIconSm = (HICON)LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, LR_DEFAULTCOLOR);
             wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             wc.lpszClassName = L"LiquidGlassDashboardWnd";
             RegisterClassExW(&wc);
@@ -153,6 +155,7 @@ private:
         ACT_TOGGLE_AUTOHIDE,
         ACT_TOGGLE_CLOSE_TRAY,
         ACT_TOGGLE_AUTOSTART,
+        ACT_TOGGLE_CLAMP,
         ACT_TOGGLE_MOD,
         ACT_ADD_CUSTOM,
         ACT_DEL_CUSTOM,
@@ -755,7 +758,7 @@ private:
 
         // 5. Behavior toggles (responsive 2 columns or 1 column on narrow windows)
         bool twoCol = (w >= 540.0f);
-        float behH = twoCol ? 136.0f : 220.0f;
+        float behH = twoCol ? 136.0f : 260.0f;
         DrawCard(x, y, w, behH, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
         if (twoCol) {
             float halfW = (w - 48.0f) * 0.5f;
@@ -764,12 +767,14 @@ private:
             DrawToggleRow(x + 16, y + 50, halfW, L"靠边自动隐藏", L"拖到屏幕边缘自动吸附缩进", cfg_->edgeAutoHide, ACT_TOGGLE_AUTOHIDE);
             DrawToggleRow(x + 32 + halfW, y + 50, halfW, L"关闭窗口隐藏到托盘", L"点击右上角 X 缩进任务栏托盘", cfg_->closeToTray, ACT_TOGGLE_CLOSE_TRAY);
             DrawToggleRow(x + 16, y + 90, halfW, L"开机自启动", L"登录 Windows 自动启动本程序", cfg_->autoStart, ACT_TOGGLE_AUTOSTART);
+            DrawToggleRow(x + 32 + halfW, y + 90, halfW, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
         } else {
             DrawToggleRow(x + 16, y + 10,  w - 32, L"显示桌面悬浮窗", L"开关实时液态玻璃浮窗", cfg_->showOverlay, ACT_TOGGLE_OVERLAY);
             DrawToggleRow(x + 16, y + 50,  w - 32, L"始终置顶", L"保持悬浮在普通窗口之上", cfg_->alwaysOnTop, ACT_TOGGLE_TOPMOST);
             DrawToggleRow(x + 16, y + 90,  w - 32, L"靠边自动隐藏", L"拖到屏幕边缘自动吸附缩进", cfg_->edgeAutoHide, ACT_TOGGLE_AUTOHIDE);
             DrawToggleRow(x + 16, y + 130, w - 32, L"关闭窗口隐藏到托盘", L"点击右上角 X 缩进任务栏托盘", cfg_->closeToTray, ACT_TOGGLE_CLOSE_TRAY);
             DrawToggleRow(x + 16, y + 170, w - 32, L"开机自启动", L"登录 Windows 自动启动本程序", cfg_->autoStart, ACT_TOGGLE_AUTOSTART);
+            DrawToggleRow(x + 16, y + 210, w - 32, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
         }
         y += behH + 16.0f;
 
@@ -960,6 +965,10 @@ private:
                 cfg_->autoStart = !cfg_->autoStart;
                 AppConfig::ApplyAutoStart(cfg_->autoStart);
                 ShowToast(cfg_->autoStart ? L"已开启开机自启动" : L"已关闭开机自启动");
+                break;
+            case ACT_TOGGLE_CLAMP:
+                cfg_->clampToScreen = !cfg_->clampToScreen;
+                ShowToast(cfg_->clampToScreen ? L"已禁止拖出屏幕边缘（仅贴边停靠）" : L"已允许拖出屏幕边缘");
                 break;
             case ACT_TOGGLE_MOD:
                 switch (param) {
