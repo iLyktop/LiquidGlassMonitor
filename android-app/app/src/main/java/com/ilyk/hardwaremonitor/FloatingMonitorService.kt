@@ -580,9 +580,8 @@ class FloatingMonitorService : Service() {
     private fun computeFlags(): Int {
         var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         if (cfg.touchThrough) flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cfg.glassBlurEnabled && cfg.glassBlurRadiusPx > 0) {
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        }
+        // Never use FLAG_BLUR_BEHIND on TYPE_APPLICATION_OVERLAY: on Android 12-15 SurfaceFlinger
+        // blurs the ENTIRE screen behind the floating widget instead of just the widget area.
         return flags
     }
 
@@ -596,8 +595,7 @@ class FloatingMonitorService : Service() {
         val sc = cfg.scalePct / 100f
         layoutParams.flags = computeFlags()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val blurOk = runCatching { windowManager.isCrossWindowBlurEnabled }.getOrDefault(false)
-            layoutParams.blurBehindRadius = if (cfg.glassBlurEnabled && blurOk) cfg.glassBlurRadiusPx.coerceIn(0, 120) else 0
+            layoutParams.blurBehindRadius = 0
         }
 
         val radiusPx = when (cfg.style) {

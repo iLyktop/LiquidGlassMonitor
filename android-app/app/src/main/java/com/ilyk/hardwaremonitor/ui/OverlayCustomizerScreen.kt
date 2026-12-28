@@ -243,20 +243,12 @@ fun OverlayCustomizerScreen(
                 }
 
                 Spacer(Modifier.height(6.dp))
-                MetricSwitchRow("液态玻璃实时模糊（Android 12+ 测试）", config.glassBlurEnabled) {
-                    onConfigChange(config.copy(glassBlurEnabled = it))
-                }
-                if (config.glassBlurEnabled) {
-                    LabeledSlider("玻璃实时模糊半径", "${config.glassBlurRadiusPx} px", config.glassBlurRadiusPx.toFloat(), 0f..120f, accent) {
-                        onConfigChange(config.copy(glassBlurRadiusPx = it.roundToInt()))
-                    }
-                    Text(
-                        "注：无需录屏权限，使用系统 SurfaceFlinger 实时模糊 + 液态高光边缘与果冻回弹（具体模糊效果取决于手机系统/ROM 是否开启窗口跨层模糊）",
-                        color = GlassPalette.TextMuted,
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.sp
-                    )
-                }
+                Text(
+                    "提示：为避免 Android 12–15 系统将悬浮窗背后的整个屏幕都模糊（FLAG_BLUR_BEHIND 特性），已自动切换为无副作用的液态高光半透明玻璃质感。",
+                    color = GlassPalette.TextMuted,
+                    fontSize = 10.5.sp,
+                    lineHeight = 14.sp
+                )
 
                 Spacer(Modifier.height(6.dp))
                 val hzText = String.format(java.util.Locale.US, "%.1f Hz", 1000f / config.refreshMs.coerceAtLeast(100))

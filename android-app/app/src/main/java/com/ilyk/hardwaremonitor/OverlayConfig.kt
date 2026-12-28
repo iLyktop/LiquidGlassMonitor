@@ -59,8 +59,8 @@ data class OverlayConfig(
     val showRam: Boolean = false,
     val showClock: Boolean = false,
     val orbMetricIndex: Int = 0,
-    val glassBlurEnabled: Boolean = true,
-    val glassBlurRadiusPx: Int = 48,
+    val glassBlurEnabled: Boolean = false,
+    val glassBlurRadiusPx: Int = 0,
     val dockMetric: DockMetric = DockMetric.POWER,
     val dockCustomText: String = "iLyk"
 ) {

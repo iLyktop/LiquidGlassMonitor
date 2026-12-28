@@ -12,8 +12,8 @@ android {
         applicationId = "com.ilyk.hardwaremonitor"
         minSdk = 26
         targetSdk = 35
-        versionCode = 226
-        versionName = "2.2.6"
+        versionCode = 2210
+        versionName = "2.2.10"
     }
 
     signingConfigs {

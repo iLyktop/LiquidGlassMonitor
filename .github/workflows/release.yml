@@ -61,7 +61,7 @@ jobs:
             echo "WARNING: Secret missing, generated temporary keystore."
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.6.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.10.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,11 +71,12 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.2.9 (\`LiquidGlassMonitor_Win64_v2.2.9.zip\`)
-          - **新增常规开关「点击切换悬浮形态」**（配置项 \`[Behavior] ClickCycleShape\`，默认关闭）：
-            - 放在常规行为卡片中（不在恶搞模式里），开启后每左键点击一次悬浮窗即 Q 弹循环切换 5 种形态（圆角卡片 → 横向胶囊 → 竖向胶囊 → 悬浮圆球 → 紧凑方砖）
-          - 完整包含 \`v2.2.8\` 恶搞模式「巨无霸时改用方形卡片展示」+ \`v2.2.7\` 右键菜单「锁定位置 / 禁止拖出屏幕边缘」
+            --notes "### Android 端 v2.2.10 (\`iLykHardwareMonitor_v2.2.10.apk\`)
+          - **彻底修复 Android 12–15 后台全屏模糊 Bug**：
+            - 移除了会导致系统 SurfaceFlinger 把**整个屏幕背景全部模糊**的 \`FLAG_BLUR_BEHIND\`，并强制将 \`blurBehindRadius\` 置 \`0\`
+            - 保留高质感液态高光半透明玻璃质感、流光细边框与果冻回弹动画
+            - 固定签名密钥不变，可直接覆盖安装 \`v2.2.5 / v2.2.6\`！
 
-          ### Android 端 v2.2.6 (\`iLykHardwareMonitor_v2.2.6.apk\`)
-          - 全新「硬件工具箱」Logo + 深色液态毛玻璃悬浮底部栏 + 固定签名可覆盖安装" \
+          ### Windows 端 v2.2.9 (\`LiquidGlassMonitor_Win64_v2.2.9.zip\`)
+          - 常规「点击切换悬浮形态」开关 + 恶搞模式「巨无霸时改用方形卡片展示」+ 右键菜单「锁定位置 / 禁止拖出屏幕边缘」" \
             --latest
