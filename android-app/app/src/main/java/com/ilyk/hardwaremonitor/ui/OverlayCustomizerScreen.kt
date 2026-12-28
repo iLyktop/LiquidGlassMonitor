@@ -40,7 +40,7 @@ fun OverlayCustomizerScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Live WYSIWYG Preview Stage

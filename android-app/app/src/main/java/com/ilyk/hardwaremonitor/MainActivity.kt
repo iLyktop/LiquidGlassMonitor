@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -152,81 +153,80 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize().background(GlassPalette.BgDark),
-            containerColor = GlassPalette.BgDark,
-            bottomBar = {
-                NavigationBar(
-                    containerColor = Color(0xFF0D1424),
-                    tonalElevation = 0.dp
-                ) {
-                    val items = listOf(
-                        Triple("概览", Icons.Rounded.Home, 0),
-                        Triple("硬件大全", Icons.Rounded.Info, 1),
-                        Triple("传感器", Icons.Rounded.Build, 2),
-                        Triple("悬浮窗", Icons.Rounded.Settings, 3)
-                    )
-                    items.forEach { (title, icon, idx) ->
-                        NavigationBarItem(
-                            selected = selectedTab == idx,
-                            onClick = { selectedTabState.intValue = idx },
-                            icon = { Icon(icon, contentDescription = title) },
-                            label = { Text(title, fontSize = 11.sp) },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = GlassPalette.Cyan,
-                                selectedTextColor = GlassPalette.Cyan,
-                                indicatorColor = GlassPalette.Cyan.copy(alpha = 0.16f),
-                                unselectedIconColor = GlassPalette.TextSecondary,
-                                unselectedTextColor = GlassPalette.TextSecondary
-                            )
+        val navTabs = remember {
+            listOf(
+                FrostedNavTab("概览", Icons.Rounded.Home),
+                FrostedNavTab("硬件大全", Icons.Rounded.Info),
+                FrostedNavTab("传感器", Icons.Rounded.Build),
+                FrostedNavTab("悬浮窗", Icons.Rounded.Settings)
+            )
+        }
+
+        FrostedBackdropHost(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(GlassPalette.BgDark)
+                .statusBarsPadding(),
+            opaqueBg = GlassPalette.BgDark,
+            backdropContent = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    when (selectedTab) {
+                        0 -> OverviewScreen(
+                            diagJson = diagJson,
+                            overlayRunning = overlayRunning,
+                            hasOverlayPermission = hasPerm,
+                            onToggleOverlay = { toggleOverlayAction() },
+                            onGoOverlayTab = { selectedTabState.intValue = 3 }
+                        )
+                        1 -> HardwareScreen(
+                            diagJson = diagJson,
+                            onRefresh = {
+                                scope.launch {
+                                    val base = cachedDeviceInfo ?: withContext(Dispatchers.IO) { DeviceHardwareReader.read(this@MainActivity) }
+                                    cachedDeviceInfo = base
+                                    diagJson = withContext(Dispatchers.IO) {
+                                        JSONObject(DeviceHardwareReader.readFullDiagnosticsJson(this@MainActivity, base))
+                                    }
+                                    Toast.makeText(this@MainActivity, "硬件信息已刷新", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onCopyReport = {
+                                val txt = formatReadableHardwareReport(diagJson)
+                                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("iLyk Hardware Report", txt))
+                                Toast.makeText(this@MainActivity, "已复制硬件配置报告到剪贴板", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        2 -> SensorsScreen(diagJson = diagJson)
+                        3 -> OverlayCustomizerScreen(
+                            config = overlayCfg,
+                            overlayRunning = overlayRunning,
+                            hasOverlayPermission = hasPerm,
+                            onConfigChange = { updated ->
+                                overlayCfg = updated
+                                OverlayConfig.save(this@MainActivity, updated)
+                                FloatingMonitorService.notifyConfigUpdated(this@MainActivity)
+                            },
+                            onToggleOverlay = { toggleOverlayAction() }
                         )
                     }
                 }
+            },
+            overlayContent = {
+                FrostedBottomNavBar(
+                    tabs = navTabs,
+                    selectedIndex = selectedTab,
+                    onSelectIndex = { selectedTabState.intValue = it },
+                    activeColor = GlassPalette.Cyan,
+                    inactiveColor = GlassPalette.TextSecondary,
+                    backdropColor = GlassPalette.BgDark,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
             }
-        ) { padding ->
-            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                when (selectedTab) {
-                    0 -> OverviewScreen(
-                        diagJson = diagJson,
-                        overlayRunning = overlayRunning,
-                        hasOverlayPermission = hasPerm,
-                        onToggleOverlay = { toggleOverlayAction() },
-                        onGoOverlayTab = { selectedTabState.intValue = 3 }
-                    )
-                    1 -> HardwareScreen(
-                        diagJson = diagJson,
-                        onRefresh = {
-                            scope.launch {
-                                val base = cachedDeviceInfo ?: withContext(Dispatchers.IO) { DeviceHardwareReader.read(this@MainActivity) }
-                                cachedDeviceInfo = base
-                                diagJson = withContext(Dispatchers.IO) {
-                                    JSONObject(DeviceHardwareReader.readFullDiagnosticsJson(this@MainActivity, base))
-                                }
-                                Toast.makeText(this@MainActivity, "硬件信息已刷新", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onCopyReport = {
-                            val txt = formatReadableHardwareReport(diagJson)
-                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("iLyk Hardware Report", txt))
-                            Toast.makeText(this@MainActivity, "已复制硬件配置报告到剪贴板", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                    2 -> SensorsScreen(diagJson = diagJson)
-                    3 -> OverlayCustomizerScreen(
-                        config = overlayCfg,
-                        overlayRunning = overlayRunning,
-                        hasOverlayPermission = hasPerm,
-                        onConfigChange = { updated ->
-                            overlayCfg = updated
-                            OverlayConfig.save(this@MainActivity, updated)
-                            FloatingMonitorService.notifyConfigUpdated(this@MainActivity)
-                        },
-                        onToggleOverlay = { toggleOverlayAction() }
-                    )
-                }
-            }
-        }
+        )
     }
 
     private fun formatReadableHardwareReport(j: JSONObject?): String {

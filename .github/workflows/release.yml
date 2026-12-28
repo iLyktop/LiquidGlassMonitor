@@ -47,13 +47,21 @@ jobs:
 
       - name: Generate Android Release Keystore & Build APK
         working-directory: android-app
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: |
-          keytool -genkeypair -v -keystore app/release-key.jks \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias ilyk -storepass ilyk2026 -keypass ilyk2026 \
-            -dname "CN=iLyk, OU=Mobile, O=LiquidGlass, L=Tokyo, C=JP"
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > app/release-key.jks
+            echo "Using fixed release keystore from GitHub Actions Secret."
+          else
+            keytool -genkeypair -v -keystore app/release-key.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias ilyk -storepass ilyk2026 -keypass ilyk2026 \
+              -dname "CN=iLyk, OU=Mobile, O=LiquidGlass, L=Tokyo, C=JP"
+            echo "WARNING: Secret missing, generated temporary keystore."
+          fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.4.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.5.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -63,10 +71,13 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.4 (\`iLykHardwareMonitor_v2.2.4.apk\`)
-          - **新增自由采样频率调节**：将原来的 3 档固定选项升级为 \`200 ms ~ 5000 ms\`（\`0.2 Hz ~ 5.0 Hz\`，50 ms 步进）连续滑块，实时显示 Hz 与毫秒数
-          - **新增 5 档快捷预设**：\`极速 0.2s\` / \`流畅 0.5s\` / \`标准 1s\` / \`省电 2s\` / \`超省电 5s\`，支持横向滑动
-          - **主界面同步联动**：概览页刷新频率与悬浮窗采样频率联动（其他硬件页自动限制在 ≥1s 防止卡顿）
+            --notes "### Android 端 v2.2.5 (\`iLykHardwareMonitor_v2.2.5.apk\`)
+          - **全新深色液态毛玻璃悬浮底部栏**：
+            - Android 12+ 启用硬件 \`RenderEffect\` 单趟实时高斯模糊采样下方内容 + 青白流光高光边
+            - Android 8~11（如 Android 9 手表）自动呈现高质感深玻磨砂渐变，零报错极致流畅
+            - 支持单击切换、140ms 长按气泡四向放大、横向跟手拖动切换与触觉反馈
+          - **彻底修复无法覆盖安装问题**：CI 已改用固定 GitHub Secret 签名证书（\`RELEASE_KEYSTORE_BASE64\`），从 \`v2.2.5\` 起只需最后卸载旧版**这一次**，后续所有新版本均可直接覆盖安装并保留设置！
+          - 包含 \`v2.2.4\` 的 \`200 ms ~ 5000 ms\` 自由采样频率滑块与 5 档预设
 
           ### Windows 端 v2.2.3 (\`LiquidGlassMonitor_Win64_v2.2.3.zip\`)
           - 竖向胶囊已内置 8 方向反色包边（黑字包白边 / 白字包黑边）并修复拖动变灰 Bug

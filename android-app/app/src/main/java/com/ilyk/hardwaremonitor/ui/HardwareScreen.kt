@@ -94,7 +94,7 @@ fun HardwareScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 94.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. CPU & SoC
