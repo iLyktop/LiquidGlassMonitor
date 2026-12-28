@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ilyk.hardwaremonitor.DockMetric
 import com.ilyk.hardwaremonitor.OverlayConfig
 import com.ilyk.hardwaremonitor.OverlayStyle
 import com.ilyk.hardwaremonitor.OverlayTheme
@@ -273,6 +274,35 @@ fun OverlayCustomizerScreen(
                 Spacer(Modifier.height(8.dp))
                 MetricSwitchRow("拖到屏幕左右边缘自动贴边隐藏", config.autoEdgeHide) {
                     onConfigChange(config.copy(autoEdgeHide = it))
+                }
+                if (config.autoEdgeHide) {
+                    Spacer(Modifier.height(6.dp))
+                    Text("缩到侧边时显示的内容", color = GlassPalette.TextSecondary, fontSize = 12.sp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DockMetric.entries.forEach { dm ->
+                            FilterChip(
+                                selected = config.dockMetric == dm,
+                                onClick = { onConfigChange(config.copy(dockMetric = dm)) },
+                                label = { Text(dm.title, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    if (config.dockMetric == DockMetric.CUSTOM) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(
+                            value = config.dockCustomText,
+                            onValueChange = { onConfigChange(config.copy(dockCustomText = it.take(12))) },
+                            label = { Text("自定义侧边文字（最多12字）", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 MetricSwitchRow("防误触穿透模式（游戏推荐，通知栏可解锁）", config.touchThrough) {
                     onConfigChange(config.copy(touchThrough = it))

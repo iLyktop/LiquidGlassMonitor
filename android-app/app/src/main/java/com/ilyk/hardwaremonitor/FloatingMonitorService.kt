@@ -870,7 +870,12 @@ class FloatingMonitorService : Service() {
         dockedPill.visibility = View.VISIBLE
         styleDockedPill(resolvePalette())
 
-        val pillW = dp(26f)
+        dockedMiniTv.visibility = if (cfg.dockMetric == DockMetric.NONE) View.GONE else View.VISIBLE
+        val pillW = when (cfg.dockMetric) {
+            DockMetric.NONE -> dp(14f)
+            DockMetric.CLOCK, DockMetric.CUSTOM, DockMetric.NET_DOWN -> dp(38f)
+            else -> dp(28f)
+        }
         val pillH = dp(72f)
         layoutParams.width = pillW
         layoutParams.height = pillH
@@ -1077,8 +1082,10 @@ class FloatingMonitorService : Service() {
         }
 
         val bat = DeviceHardwareReader.readFastBatterySnapshot(this)
-        val cpuMhz = if (cfg.showCpu || cfg.style == OverlayStyle.MINI_ORB) DeviceHardwareReader.readQuickPeakCpuMhz(cachedCores) else 0
-        val gpuLive = if (cfg.showGpu && !isDocked) DeviceHardwareReader.readLiveGpuMetrics() else null
+        val needCpu = cfg.showCpu || cfg.style == OverlayStyle.MINI_ORB || (isDocked && cfg.dockMetric == DockMetric.CPU)
+        val needGpu = (cfg.showGpu && !isDocked) || (isDocked && cfg.dockMetric == DockMetric.GPU)
+        val cpuMhz = if (needCpu) DeviceHardwareReader.readQuickPeakCpuMhz(cachedCores) else 0
+        val gpuLive = if (needGpu) DeviceHardwareReader.readLiveGpuMetrics() else null
 
         val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val mi = ActivityManager.MemoryInfo()
@@ -1122,11 +1129,24 @@ class FloatingMonitorService : Service() {
 
     private fun renderLatestSample() {
         val s = latestSample
+        val gpuFallbackLabel = rememberGpuFallbackLabel()
         if (isDocked) {
-            dockedMiniTv.text = when {
-                s.powerW != null -> String.format(Locale.US, "%.1fW", s.powerW)
-                s.tempC != null -> String.format(Locale.US, "%.0f°", s.tempC)
-                else -> "iL"
+            dockedMiniTv.visibility = if (cfg.dockMetric == DockMetric.NONE) View.GONE else View.VISIBLE
+            dockedMiniTv.text = when (cfg.dockMetric) {
+                DockMetric.POWER -> if (s.powerW != null) String.format(Locale.US, "%.1fW", s.powerW) else "--W"
+                DockMetric.NET_DOWN -> fmtSpeed(s.rxKbps)
+                DockMetric.TEMP -> if (s.tempC != null) String.format(Locale.US, "%.0f°", s.tempC) else "--°"
+                DockMetric.BATTERY -> if (s.batPct >= 0) "${s.batPct}%" else "--%"
+                DockMetric.CPU -> if (s.cpuPeakMhz > 0) String.format(Locale.US, "%.1fG", s.cpuPeakMhz / 1000f) else "--"
+                DockMetric.GPU -> when {
+                    s.gpuLoad >= 0 -> "${s.gpuLoad}%"
+                    s.gpuMhz > 0 -> "${s.gpuMhz}M"
+                    else -> "受限"
+                }
+                DockMetric.RAM -> "${s.ramPct}%"
+                DockMetric.CLOCK -> s.clockStr.take(5)
+                DockMetric.CUSTOM -> cfg.dockCustomText.ifBlank { "iLyk" }
+                DockMetric.NONE -> ""
             }
             return
         }
@@ -1148,7 +1168,7 @@ class FloatingMonitorService : Service() {
             s.gpuMhz > 0 && s.gpuLoad >= 0 -> "${s.gpuMhz}M (${s.gpuLoad}%)"
             s.gpuMhz > 0 -> "${s.gpuMhz} MHz"
             s.gpuLoad >= 0 -> "${s.gpuLoad}%"
-            else -> "就绪"
+            else -> gpuFallbackLabel
         }
         rowValues["ram"]?.text = if (isPill) "${s.ramPct}%" else String.format(Locale.US, "%.1f/%.0fG (%d%%)", s.ramUsedGb, s.ramTotalGb, s.ramPct)
         rowValues["clock"]?.text = s.clockStr
@@ -1182,6 +1202,17 @@ class FloatingMonitorService : Service() {
                 }
             }
         }
+    }
+
+    private var cachedGpuFallback: String? = null
+
+    private fun rememberGpuFallbackLabel(): String {
+        cachedGpuFallback?.let { return it }
+        val model = runCatching { DeviceHardwareReader.queryEglRendererInfo().second }.getOrDefault("")
+            .replace(Regex("\\s+"), " ").trim()
+        val label = if (model.isNotBlank()) model.take(12) else "系统受限"
+        cachedGpuFallback = label
+        return label
     }
 
     override fun onDestroy() {

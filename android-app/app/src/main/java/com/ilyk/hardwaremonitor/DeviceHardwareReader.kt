@@ -17,6 +17,12 @@ import android.media.MediaDrm
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import android.opengl.EGLContext
+import android.opengl.EGLDisplay
+import android.opengl.EGLSurface
+import android.opengl.GLES20
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -1499,12 +1505,18 @@ object DeviceHardwareReader {
         val lowLatencyAudio = pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_LOW_LATENCY)
         val proAudio = pm.hasSystemFeature(PackageManager.FEATURE_AUDIO_PRO)
 
+        val (glVendor, glRenderer) = queryEglRendererInfo()
+        val widevineObj = readWidevineDrm()
         val res = JSONObject().apply {
+            put("gpuRenderer", glRenderer)
+            put("gpuVendor", glVendor)
+            put("glesVersion", "OpenGL ES $glesVersion")
             put("glesNativeVersion", "OpenGL ES $glesVersion")
             put("vulkanVersion", vulkanVer)
             put("vulkanLevel", vulkanLevel)
             put("vulkanDeqp", vulkanDeqp)
-            put("widevine", readWidevineDrm())
+            put("widevine", widevineObj)
+            put("widevineLevel", widevineObj.optString("securityLevel", ""))
             put("hwVideoDecode", hwDec)
             put("hwVideoEncode", hwEnc)
             put("hwCodecNames", hwCodecNames)
@@ -1517,6 +1529,65 @@ object DeviceHardwareReader {
         }
         cachedGraphicsStaticJson = res
         return res
+    }
+
+    @Volatile
+    private var cachedGlInfo: Pair<String, String>? = null
+
+    fun queryEglRendererInfo(): Pair<String, String> {
+        cachedGlInfo?.let { return it }
+        var vendor = ""
+        var renderer = ""
+        var dpy: EGLDisplay = EGL14.EGL_NO_DISPLAY
+        var ctx: EGLContext = EGL14.EGL_NO_CONTEXT
+        var surf: EGLSurface = EGL14.EGL_NO_SURFACE
+        val prevDpy = EGL14.eglGetCurrentDisplay()
+        val prevDraw = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
+        val prevRead = EGL14.eglGetCurrentSurface(EGL14.EGL_READ)
+        val prevCtx = EGL14.eglGetCurrentContext()
+        try {
+            dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (dpy != EGL14.EGL_NO_DISPLAY) {
+                val vers = IntArray(2)
+                if (EGL14.eglInitialize(dpy, vers, 0, vers, 1)) {
+                    val cfgAttr = intArrayOf(
+                        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                        EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8,
+                        EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                        EGL14.EGL_NONE
+                    )
+                    val configs = arrayOfNulls<EGLConfig>(1)
+                    val numCfg = IntArray(1)
+                    if (EGL14.eglChooseConfig(dpy, cfgAttr, 0, configs, 0, 1, numCfg, 0) && numCfg[0] > 0 && configs[0] != null) {
+                        val ctxAttr = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+                        ctx = EGL14.eglCreateContext(dpy, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttr, 0)
+                        val surfAttr = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
+                        surf = EGL14.eglCreatePbufferSurface(dpy, configs[0], surfAttr, 0)
+                        if (ctx != EGL14.EGL_NO_CONTEXT && surf != EGL14.EGL_NO_SURFACE &&
+                            EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) {
+                            vendor = GLES20.glGetString(GLES20.GL_VENDOR)?.trim().orEmpty()
+                            renderer = GLES20.glGetString(GLES20.GL_RENDERER)?.trim().orEmpty()
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                if (dpy != EGL14.EGL_NO_DISPLAY) {
+                    EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                    if (surf != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(dpy, surf)
+                    if (ctx != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(dpy, ctx)
+                    if (prevDpy != EGL14.EGL_NO_DISPLAY && prevCtx != EGL14.EGL_NO_CONTEXT) {
+                        EGL14.eglMakeCurrent(prevDpy, prevDraw, prevRead, prevCtx)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        val pair = Pair(vendor, renderer)
+        if (vendor.isNotBlank() || renderer.isNotBlank()) cachedGlInfo = pair
+        return pair
     }
 
     private fun readLocalIps(): Pair<String, String> {
@@ -1687,20 +1758,42 @@ object DeviceHardwareReader {
             }
         }
 
-        // 2. MediaTek GED / Mali utilization
+        // 2. MediaTek GED / ARM Mali / Unisoc utilization & frequency
         if (loadPct == null) {
             val mtkLoad = readTextTrim("/sys/module/ged/parameters/gpu_loading").toIntOrNull()
                 ?: readTextTrim("/sys/class/misc/mali0/device/utilization").toIntOrNull()
+                ?: readTextTrim("/sys/class/misc/mali0/device/utilisation").toIntOrNull()
+                ?: readTextTrim("/sys/kernel/gpu/gpu_busy").replace("%", "").trim().toIntOrNull()
             if (mtkLoad != null && mtkLoad in 0..100) loadPct = mtkLoad
         }
+        if (curMhz == null) {
+            val maliCur = parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/cur_freq"))
+                ?: parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/clock_rate"))
+                ?: parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/gpu_freq"))
+                ?: parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/gpu_cur_freq"))
+                ?: parseFreqMhz(readTextTrim("/sys/kernel/gpu/gpu_clock"))
+            if (maliCur != null) {
+                curMhz = maliCur
+                maxMhz = parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/max_freq"))
+                    ?: parseFreqMhz(readTextTrim("/sys/kernel/gpu/gpu_max_clock"))
+                minMhz = parseFreqMhz(readTextTrim("/sys/class/misc/mali0/device/min_freq"))
+                    ?: parseFreqMhz(readTextTrim("/sys/kernel/gpu/gpu_min_clock"))
+                source = "mali/kernel"
+            }
+        }
 
-        // 3. Generic devfreq GPU scan (Mali, PowerVR, Unisoc, Exynos, MediaTek)
+        // 3. Generic devfreq GPU scan (Mali, PowerVR, Unisoc W527/UMS, Exynos, MediaTek)
         if (curMhz == null) {
             try {
                 val devfreq = File("/sys/class/devfreq")
                 devfreq.listFiles { f ->
                     val n = f.name.lowercase()
-                    f.isDirectory && (n.contains("gpu") || n.contains("kgsl") || n.contains("mali") || n.contains("pvr") || n.contains("bimgpu"))
+                    f.isDirectory && (
+                        n.contains("gpu") || n.contains("kgsl") || n.contains("mali") ||
+                        n.contains("pvr") || n.contains("bimgpu") || n.contains("g57") ||
+                        n.contains("g52") || n.contains("g77") || n.contains("sprd") ||
+                        n.contains("unisoc") || n.contains("v3d") || n.contains("3d0")
+                    )
                 }?.forEach { dir ->
                     if (curMhz == null) {
                         val c = parseFreqMhz(readTextTrim("${dir.absolutePath}/cur_freq"))
@@ -1712,9 +1805,18 @@ object DeviceHardwareReader {
                             source = "devfreq:${dir.name}"
                         }
                     }
+                    if (loadPct == null) {
+                        val u = readTextTrim("${dir.absolutePath}/utilization").replace("%", "").trim().toIntOrNull()
+                            ?: readTextTrim("${dir.absolutePath}/utilisation").replace("%", "").trim().toIntOrNull()
+                            ?: readTextTrim("${dir.absolutePath}/load").substringBefore('@').replace("%", "").trim().toIntOrNull()
+                        if (u != null && u in 0..100) loadPct = u
+                    }
                 }
             } catch (_: Exception) {}
         }
+
+        val gpuModel = readTextTrim("/sys/kernel/gpu/gpu_model")
+            .ifBlank { cachedGlInfo?.second.orEmpty() }
 
         return JSONObject().apply {
             put("curMHz", curMhz ?: JSONObject.NULL)
@@ -1723,6 +1825,7 @@ object DeviceHardwareReader {
             put("loadPct", loadPct ?: JSONObject.NULL)
             put("gov", gov)
             put("source", source)
+            put("model", gpuModel)
         }
     }
 

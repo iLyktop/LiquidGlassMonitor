@@ -24,6 +24,19 @@ enum class TextStrokeMode(val title: String) {
     OFF("关闭描边")
 }
 
+enum class DockMetric(val title: String) {
+    POWER("实时功耗"),
+    NET_DOWN("下载网速"),
+    TEMP("电池温度"),
+    BATTERY("电量 %"),
+    CPU("CPU 主频"),
+    GPU("GPU 状态"),
+    RAM("内存占用"),
+    CLOCK("当前时间"),
+    CUSTOM("自定义文字"),
+    NONE("仅色条")
+}
+
 data class OverlayConfig(
     val style: OverlayStyle = OverlayStyle.GLASS_CARD,
     val theme: OverlayTheme = OverlayTheme.LIQUID_DARK,
@@ -47,7 +60,9 @@ data class OverlayConfig(
     val showClock: Boolean = false,
     val orbMetricIndex: Int = 0,
     val glassBlurEnabled: Boolean = true,
-    val glassBlurRadiusPx: Int = 48
+    val glassBlurRadiusPx: Int = 48,
+    val dockMetric: DockMetric = DockMetric.POWER,
+    val dockCustomText: String = "iLyk"
 ) {
     companion object {
         const val PREFS_NAME = "ilyk_overlay_prefs_v2"
@@ -81,7 +96,9 @@ data class OverlayConfig(
                 showClock = sp.getBoolean("showClock", false),
                 orbMetricIndex = sp.getInt("orbMetricIndex", 0).coerceIn(0, 5),
                 glassBlurEnabled = sp.getBoolean("glassBlurEnabled", true),
-                glassBlurRadiusPx = sp.getInt("glassBlurRadiusPx", 48).coerceIn(0, 120)
+                glassBlurRadiusPx = sp.getInt("glassBlurRadiusPx", 48).coerceIn(0, 120),
+                dockMetric = DockMetric.entries.getOrElse(sp.getInt("dockMetric", 0)) { DockMetric.POWER },
+                dockCustomText = sp.getString("dockCustomText", "iLyk") ?: "iLyk"
             )
         }
 
@@ -110,6 +127,8 @@ data class OverlayConfig(
                 .putInt("orbMetricIndex", cfg.orbMetricIndex)
                 .putBoolean("glassBlurEnabled", cfg.glassBlurEnabled)
                 .putInt("glassBlurRadiusPx", cfg.glassBlurRadiusPx.coerceIn(0, 120))
+                .putInt("dockMetric", cfg.dockMetric.ordinal)
+                .putString("dockCustomText", cfg.dockCustomText.take(12))
                 .apply()
         }
     }

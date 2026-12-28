@@ -53,7 +53,7 @@ jobs:
             -alias ilyk -storepass ilyk2026 -keypass ilyk2026 \
             -dname "CN=iLyk, OU=Mobile, O=LiquidGlass, L=Tokyo, C=JP"
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.0.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.2.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -63,12 +63,10 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.2.1 修复与新形态 (\`LiquidGlassMonitor_Win64_v2.2.1.zip\`)
-          - **新增侧边「竖向胶囊」悬浮形态**：专为桌面左/右侧边设计（不挡上方课表和下方任务栏），悬浮窗右键菜单与控制面板均可一键切换
-          - **补回「性能调节」滑块并置顶显示**：在「悬浮窗定制」页第二张卡片即可直接调节**悬浮窗渲染刷新率（15~144 FPS / 跟随屏幕）**和**硬件数据采样间隔（200~3000 ms）**
-          - **彻底修复滚轮与滚动条**：打开/点击面板自动聚焦确保鼠标滚轮丝滑生效，支持**拖拽右侧滚动条**、点击轨道跳转以及键盘上下/PageUp/PageDown/Home/End 翻页
-          - **全面升级窗口自适应排版**：支持更小窗口尺寸（最小 \`620×420\`），硬件 KPI 自动 4 列/2×2 切换，5 个形态按钮自动 5 列/3+2 换行，行为开关自动 2 列/1 列折叠
+            --notes "### Android 端 v2.2.2 (\`iLykHardwareMonitor_v2.2.2.apk\`)
+          - **新增「缩到侧边时显示内容」自定义**：支持选择 实时功耗（默认）/ 下载网速 / 电池温度 / 电量 % / CPU 主频 / GPU 状态 / 内存占用 / 当前时间 / **自定义文字**（最多 12 字）/ 仅色条
+          - **修复 GPU 型号缺失与优化紫光展锐 W527 / Mali 兼容**：新增离屏 EGL14 查询真实 OpenGL 渲染器与厂商（\`hardware\` 页不再空白），扩展 Mali/展锐/kernel GPU sysfs 节点；当非 Root SELinux 拦截频率/负载时，悬浮窗直接显示 GPU 型号或「系统受限」而非含糊的「就绪」
 
-          ### Android 端 v2.2.0 (\`iLykHardwareMonitor_v2.2.0.apk\`)
-          - Android 12+ 液态玻璃实时模糊悬浮窗 + 个人网站 [www.iLyk.top](https://www.iLyk.top) 与 GitHub 入口" \
+          ### Windows 端 v2.2.1 (\`LiquidGlassMonitor_Win64_v2.2.1.zip\`)
+          - 侧边「竖向胶囊」形态、刷新率/采样率滑块、滚轮/滚动条修复与窗口自适应排版" \
             --latest
