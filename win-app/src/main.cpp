@@ -595,6 +595,17 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
 
             if (wasClick && !g_app.prankMegaActive) {
+                if (g_app.cfg.clickCycleShape) {
+                    int next = ((int)g_app.cfg.shape + 1) % 5;
+                    g_app.cfg.shape = (WidgetShape)next;
+                    g_app.phys.TriggerMorphPop();
+                    g_app.ApplyWindowLayout(true);
+                    if (g_app.cfg.clampToScreen) {
+                        g_app.ClampAnchorToWorkArea();
+                        g_app.ApplyWindowLayout(false);
+                    }
+                    g_app.cfg.Save();
+                }
                 g_app.TriggerPrankClick(true);
             }
             return 0;

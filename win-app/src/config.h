@@ -59,6 +59,7 @@ struct AppConfig {
     bool edgeAutoHide = true;
     bool clampToScreen = false;    // 禁止拖出屏幕边缘（仅贴边不越界）
     bool lockPosition = false;     // 右键锁定位置（禁止拖动）
+    bool clickCycleShape = false;  // 每点击一次悬浮窗循环切换形态
     bool prankRandomJump = false;  // 恶搞：点击随机闪现位置（默认关闭）
     bool prankMegaGrow = false;    // 恶搞：连击5次变巨无霸展示2秒（默认关闭）
     bool prankUseCard = false;     // 恶搞：变巨无霸时采用圆角卡片展示（默认关闭）
@@ -119,6 +120,7 @@ struct AppConfig {
         writeInt(L"Behavior", L"EdgeAutoHide", edgeAutoHide ? 1 : 0);
         writeInt(L"Behavior", L"ClampToScreen", clampToScreen ? 1 : 0);
         writeInt(L"Behavior", L"LockPosition", lockPosition ? 1 : 0);
+        writeInt(L"Behavior", L"ClickCycleShape", clickCycleShape ? 1 : 0);
         writeInt(L"Behavior", L"CloseToTray", closeToTray ? 1 : 0);
         writeInt(L"Behavior", L"AutoStart", autoStart ? 1 : 0);
         writeInt(L"Behavior", L"OrbMetricIndex", orbMetricIndex);
@@ -182,6 +184,7 @@ struct AppConfig {
         edgeAutoHide = readInt(L"Behavior", L"EdgeAutoHide", 1) != 0;
         clampToScreen = readInt(L"Behavior", L"ClampToScreen", 0) != 0;
         lockPosition = readInt(L"Behavior", L"LockPosition", 0) != 0;
+        clickCycleShape = readInt(L"Behavior", L"ClickCycleShape", 0) != 0;
         closeToTray = readInt(L"Behavior", L"CloseToTray", 1) != 0;
         autoStart = readInt(L"Behavior", L"AutoStart", 0) != 0;
         orbMetricIndex = std::clamp(readInt(L"Behavior", L"OrbMetricIndex", 0), 0, 3);
