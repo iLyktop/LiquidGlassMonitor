@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -17,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONArray
@@ -29,7 +32,8 @@ fun OverviewScreen(
     overlayRunning: Boolean,
     hasOverlayPermission: Boolean,
     onToggleOverlay: () -> Unit,
-    onGoOverlayTab: () -> Unit
+    onGoOverlayTab: () -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val context = LocalContext.current
     val summary = diagJson?.optJSONObject("summary")
@@ -40,6 +44,7 @@ fun OverviewScreen(
     val buildObj = diagJson?.optJSONObject("build")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -81,11 +86,14 @@ fun OverviewScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = GlassPalette.Cyan.copy(alpha = 0.16f)
                         ) {
+                            val avRaw = summary?.optString("androidVer").orEmpty().trim()
+                            val avBadge = if (avRaw.startsWith("Android", ignoreCase = true)) avRaw else "Android $avRaw"
                             Text(
-                                text = "Android ${summary?.optString("androidVer").orEmpty()}",
+                                text = avBadge,
                                 color = GlassPalette.Cyan,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -177,31 +185,36 @@ fun OverviewScreen(
                 SectionHeader("实时核心状态", GlassPalette.Cyan)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceAround
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     RingGauge(
                         progress = cpuPct / 100f,
                         color = GlassPalette.Cyan,
                         centerText = "$cpuPct%",
-                        subText = "CPU"
+                        subText = "CPU",
+                        modifier = Modifier.weight(1f)
                     )
                     RingGauge(
                         progress = ramPct / 100f,
                         color = GlassPalette.Emerald,
                         centerText = "$ramPct%",
-                        subText = String.format(Locale.US, "%.1f/%.0fG", ramUsed, ramTotal)
+                        subText = String.format(Locale.US, "%.1f/%.0fG", ramUsed, ramTotal),
+                        modifier = Modifier.weight(1f)
                     )
                     RingGauge(
                         progress = batPct / 100f,
                         color = GlassPalette.Amber,
                         centerText = "$batPct%",
-                        subText = if (powerW != null) String.format(Locale.US, "%.1fW", powerW) else "电量"
+                        subText = if (powerW != null) String.format(Locale.US, "%.1fW", powerW) else "电量",
+                        modifier = Modifier.weight(1f)
                     )
                     RingGauge(
                         progress = if (tempC > 0) ((tempC - 20.0) / 35.0).toFloat() else (if (gLoad >= 0) gLoad / 100f else 0.25f),
                         color = if (tempC > 42.0) GlassPalette.Rose else GlassPalette.Violet,
                         centerText = if (tempC > 0) String.format(Locale.US, "%.1f°", tempC) else if (gMhz > 0) "${gMhz}M" else "--",
-                        subText = if (tempC > 0) "电池温度" else "GPU"
+                        subText = if (tempC > 0) "温度" else "GPU",
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -245,20 +258,26 @@ fun OverviewScreen(
                         Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = "CPU $idx  ·  $arch",
                                     color = GlassPalette.TextPrimary,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = if (cur > 0) "$cur / $max MHz" else "休眠 / $max MHz",
                                     color = barColor,
                                     fontSize = 11.5.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                             Spacer(Modifier.height(4.dp))

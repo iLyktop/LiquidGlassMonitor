@@ -3,6 +3,8 @@ package com.ilyk.hardwaremonitor.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -23,7 +25,10 @@ import java.util.Locale
 import kotlin.math.abs
 
 @Composable
-fun SensorsScreen(diagJson: JSONObject?) {
+fun SensorsScreen(
+    diagJson: JSONObject?,
+    listState: LazyListState = rememberLazyListState()
+) {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(JSONObject()) }
 
@@ -43,6 +48,7 @@ fun SensorsScreen(diagJson: JSONObject?) {
         ?: diagJson?.optJSONArray("sensors")
 
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 94.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)

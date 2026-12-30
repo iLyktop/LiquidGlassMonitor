@@ -161,6 +161,10 @@ class MainActivity : ComponentActivity() {
                 FrostedNavTab("悬浮窗", Icons.Rounded.Settings)
             )
         }
+        val overviewListState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val hardwareListState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val sensorsListState = androidx.compose.foundation.lazy.rememberLazyListState()
+        val overlayListState = androidx.compose.foundation.lazy.rememberLazyListState()
 
         FrostedBackdropHost(
             modifier = Modifier
@@ -176,7 +180,8 @@ class MainActivity : ComponentActivity() {
                             overlayRunning = overlayRunning,
                             hasOverlayPermission = hasPerm,
                             onToggleOverlay = { toggleOverlayAction() },
-                            onGoOverlayTab = { selectedTabState.intValue = 3 }
+                            onGoOverlayTab = { selectedTabState.intValue = 3 },
+                            listState = overviewListState
                         )
                         1 -> HardwareScreen(
                             diagJson = diagJson,
@@ -195,9 +200,13 @@ class MainActivity : ComponentActivity() {
                                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("iLyk Hardware Report", txt))
                                 Toast.makeText(this@MainActivity, "已复制硬件配置报告到剪贴板", Toast.LENGTH_SHORT).show()
-                            }
+                            },
+                            listState = hardwareListState
                         )
-                        2 -> SensorsScreen(diagJson = diagJson)
+                        2 -> SensorsScreen(
+                            diagJson = diagJson,
+                            listState = sensorsListState
+                        )
                         3 -> OverlayCustomizerScreen(
                             config = overlayCfg,
                             overlayRunning = overlayRunning,
@@ -207,7 +216,8 @@ class MainActivity : ComponentActivity() {
                                 OverlayConfig.save(this@MainActivity, updated)
                                 FloatingMonitorService.notifyConfigUpdated(this@MainActivity)
                             },
-                            onToggleOverlay = { toggleOverlayAction() }
+                            onToggleOverlay = { toggleOverlayAction() },
+                            listState = overlayListState
                         )
                     }
                 }

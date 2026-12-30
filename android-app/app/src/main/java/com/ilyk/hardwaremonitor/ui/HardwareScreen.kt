@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -24,7 +26,8 @@ import java.util.Locale
 fun HardwareScreen(
     diagJson: JSONObject?,
     onRefresh: () -> Unit,
-    onCopyReport: () -> Unit
+    onCopyReport: () -> Unit,
+    listState: LazyListState = rememberLazyListState()
 ) {
     val categories = listOf("全部", "CPU / SoC", "GPU / 屏幕", "内存 / 存储", "电池 / 温控", "相机 / 连接", "系统详情")
     var selectedCat by remember { mutableIntStateOf(0) }
@@ -93,6 +96,7 @@ fun HardwareScreen(
         val build = diagJson.optJSONObject("build")
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 94.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

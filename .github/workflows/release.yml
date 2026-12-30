@@ -61,7 +61,7 @@ jobs:
             echo "WARNING: Secret missing, generated temporary keystore."
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.10.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.11.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,11 +71,11 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.10 (\`iLykHardwareMonitor_v2.2.10.apk\`)
-          - **彻底修复 Android 12–15 后台全屏模糊 Bug**：
-            - 移除了会导致系统 SurfaceFlinger 把**整个屏幕背景全部模糊**的 \`FLAG_BLUR_BEHIND\`，并强制将 \`blurBehindRadius\` 置 \`0\`
-            - 保留高质感液态高光半透明玻璃质感、流光细边框与果冻回弹动画
-            - 固定签名密钥不变，可直接覆盖安装 \`v2.2.5 / v2.2.6\`！
+            --notes "### Android 端 v2.2.11 (\`iLykHardwareMonitor_v2.2.11.apk\`)
+          - **修复「电池温度」圆环被挤变形问题**：\`RingGauge\` 改为等宽自适应 + \`aspectRatio(1f)\`，在任意屏幕宽度和字体缩放下 4 个圆环始终保持正圆，标签精简为「温度」防溢出
+          - **保留每个底部标签页各自的滚动位置**：将 4 个标签页的 \`LazyListState\` 提升至 \`MainActivity\`，切换页面再切回来不再自动回到顶部！
+          - **顺手修复**：概览页 \`Android Android 16\` 重复前缀、CPU 核心名称与主频文字紧贴溢出问题
+          - 固定签名密钥不变，可直接覆盖安装 \`v2.2.5 ~ v2.2.10\`！
 
           ### Windows 端 v2.2.9 (\`LiquidGlassMonitor_Win64_v2.2.9.zip\`)
           - 常规「点击切换悬浮形态」开关 + 恶搞模式「巨无霸时改用方形卡片展示」+ 右键菜单「锁定位置 / 禁止拖出屏幕边缘」" \

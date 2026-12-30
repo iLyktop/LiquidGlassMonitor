@@ -138,11 +138,17 @@ fun RingGauge(
     color: Color,
     centerText: String,
     subText: String,
-    size: Dp = 74.dp
+    size: Dp = 74.dp,
+    modifier: Modifier = Modifier
 ) {
-    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+    val boxMod = if (modifier === Modifier) {
+        Modifier.size(size).aspectRatio(1f)
+    } else {
+        modifier.aspectRatio(1f)
+    }
+    Box(modifier = boxMod, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = 6.dp.toPx()
+            val stroke = (this.size.minDimension * 0.085f).coerceIn(4.dp.toPx(), 6.5.dp.toPx())
             val inset = stroke / 2f
             val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
             drawArc(
@@ -164,18 +170,27 @@ fun RingGauge(
                 style = Stroke(width = stroke, cap = StrokeCap.Round)
             )
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             Text(
                 text = centerText,
                 color = GlassPalette.TextPrimary,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip
             )
             Text(
                 text = subText,
                 color = GlassPalette.TextSecondary,
-                fontSize = 9.5.sp
+                fontSize = 9.5.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
