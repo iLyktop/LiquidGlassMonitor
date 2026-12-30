@@ -92,6 +92,9 @@ struct AppState {
     float prankSavedAnchorX = 120.0f;
     float prankSavedAnchorY = 120.0f;
     WidgetShape prankSavedShape = WidgetShape::Card;
+    bool prankExitActive = false;
+    int prankExitStep = 0;
+    ULONGLONG prankExitNextTick = 0;
     std::mt19937 rng{ (unsigned int)(GetTickCount64() ^ 0x5F3759DFu) };
 
     float mouseLocalX = 0.0f;
@@ -190,7 +193,7 @@ struct AppState {
         ApplyWindowLayout(true);
     }
 
-    void TriggerMegaGrow() {
+    void TriggerMegaGrow(ULONGLONG durationMs = 2000ULL) {
         if (prankMegaActive) return;
         prankSavedScale = cfg.scale;
         prankSavedAnchorX = anchorX;
@@ -227,7 +230,7 @@ struct AppState {
         isTucked = false;
         phys.hideTarget = 0.0f;
         prankMegaActive = true;
-        prankMegaEndTick = GetTickCount64() + 2000ULL;
+        prankMegaEndTick = GetTickCount64() + durationMs;
 
         int megaW = (int)std::round(baseW * megaScale * dpi);
         int megaH = (int)std::round(baseH * megaScale * dpi);
@@ -239,7 +242,7 @@ struct AppState {
     }
 
     void EndMegaGrowIfDue() {
-        if (!prankMegaActive) return;
+        if (!prankMegaActive || prankExitActive) return;
         if (GetTickCount64() < prankMegaEndTick) return;
         prankMegaActive = false;
         cfg.scale = prankSavedScale;
@@ -251,13 +254,54 @@ struct AppState {
         ApplyWindowLayout(true);
     }
 
+    void RequestExit() {
+        if (!cfg.prankExitShow || !cfg.showOverlay) {
+            PostQuitMessage(0);
+            return;
+        }
+        if (prankExitActive) return;
+
+        dragging = false;
+        resizing = false;
+        clickPending = false;
+        ReleaseCapture();
+
+        prankExitActive = true;
+        prankExitStep = 0;
+        prankExitNextTick = GetTickCount64();
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    void StepPrankExit() {
+        if (!prankExitActive) return;
+        ULONGLONG now = GetTickCount64();
+        if (now < prankExitNextTick) return;
+
+        if (prankExitStep < 5) {
+            // Every 0.5s: cycle to next shape and jump to a random spot on screen
+            cfg.shape = (WidgetShape)(prankExitStep % 5);
+            JumpToRandomPosition();
+            prankExitStep++;
+            prankExitNextTick = now + 500ULL;
+        } else if (prankExitStep == 5) {
+            // Finale: mega-grow centered on screen for 1 second
+            prankMegaActive = false;
+            TriggerMegaGrow(1000ULL);
+            prankExitStep = 6;
+            prankExitNextTick = now + 1000ULL;
+        } else {
+            prankExitActive = false;
+            PostQuitMessage(0);
+        }
+    }
+
     void TriggerPrankClick(bool allowJump) {
-        if (prankMegaActive) return;
+        if (prankMegaActive || prankExitActive) return;
         if (cfg.prankMegaGrow) {
             prankClickCount++;
             if (prankClickCount >= 5) {
                 prankClickCount = 0;
-                TriggerMegaGrow();
+                TriggerMegaGrow(2000ULL);
                 return;
             }
         }
@@ -335,8 +379,8 @@ struct AppState {
                 if (shapeChanged) phys.TriggerMorphPop();
                 ApplyWindowLayout(true);
             },
-            []() {
-                PostQuitMessage(0);
+            [this]() {
+                RequestExit();
             }
         );
     }
@@ -428,7 +472,7 @@ struct AppState {
                 ApplyWindowLayout(true);
                 break;
             case CMD_EXIT:
-                PostQuitMessage(0);
+                RequestExit();
                 break;
         }
     }
@@ -534,7 +578,7 @@ static LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
 
         case WM_LBUTTONDOWN: {
-            if (g_app.prankMegaActive) return 0;
+            if (g_app.prankMegaActive || g_app.prankExitActive) return 0;
 
             int cx = GET_X_LPARAM(lp);
             int cy = GET_Y_LPARAM(lp);
@@ -760,6 +804,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
         prevFrame = now;
 
         g_app.EndMegaGrowIfDue();
+        g_app.StepPrankExit();
 
         if (g_app.dragging && !g_app.prankMegaActive && (g_app.cfg.prankRandomJump || g_app.cfg.prankMegaGrow)) {
             int secsHeld = (int)((GetTickCount64() - g_app.dragStartTick) / 1000ULL);

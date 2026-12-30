@@ -162,6 +162,7 @@ private:
         ACT_TOGGLE_PRANK_JUMP,
         ACT_TOGGLE_PRANK_MEGA,
         ACT_TOGGLE_PRANK_CARD,
+        ACT_TOGGLE_PRANK_EXIT,
         ACT_TOGGLE_MOD,
         ACT_ADD_CUSTOM,
         ACT_DEL_CUSTOM,
@@ -791,7 +792,7 @@ private:
         y += behH + 14.0f;
 
         // 6. Prank Mode card (ALL default OFF!)
-        float prankH = 168.0f;
+        float prankH = 208.0f;
         DrawCard(x, y, w, prankH, D2D1::ColorF(0.145f, 0.105f, 0.165f), D2D1::ColorF(0.95f, 0.45f, 0.72f, 0.35f), 14.0f);
         ID2D1SolidColorBrush* bPrank = nullptr;
         rt_->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.56f, 0.80f), &bPrank);
@@ -809,6 +810,10 @@ private:
             L"巨无霸时改用方形卡片展示",
             L"恶搞暴涨的 2 秒内临时切换为「圆角卡片」形态，信息更全、反差更炸裂",
             cfg_->prankUseCard, ACT_TOGGLE_PRANK_CARD);
+        DrawToggleRow(x + 16, y + 158, w - 32,
+            L"退出时上演谢幕秀（乱闪 + 变形态）",
+            L"点击退出后每 0.5 秒随机闪现并切换一种形态，最后巨无霸居中停留 1 秒后退出",
+            cfg_->prankExitShow, ACT_TOGGLE_PRANK_EXIT);
         y += prankH + 16.0f;
 
         return y;
@@ -1026,6 +1031,10 @@ private:
             case ACT_TOGGLE_PRANK_CARD:
                 cfg_->prankUseCard = !cfg_->prankUseCard;
                 ShowToast(cfg_->prankUseCard ? L"巨无霸时将临时切换为方形卡片！" : L"巨无霸时保持当前悬浮窗形态");
+                break;
+            case ACT_TOGGLE_PRANK_EXIT:
+                cfg_->prankExitShow = !cfg_->prankExitShow;
+                ShowToast(cfg_->prankExitShow ? L"已开启恶搞：退出时上演谢幕秀！" : L"已关闭退出谢幕秀");
                 break;
             case ACT_TOGGLE_MOD:
                 switch (param) {
