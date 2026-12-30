@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.9.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.12.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -71,12 +71,11 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Android 端 v2.2.11 (\`iLykHardwareMonitor_v2.2.11.apk\`)
-          - **修复「电池温度」圆环被挤变形问题**：\`RingGauge\` 改为等宽自适应 + \`aspectRatio(1f)\`，在任意屏幕宽度和字体缩放下 4 个圆环始终保持正圆，标签精简为「温度」防溢出
-          - **保留每个底部标签页各自的滚动位置**：将 4 个标签页的 \`LazyListState\` 提升至 \`MainActivity\`，切换页面再切回来不再自动回到顶部！
-          - **顺手修复**：概览页 \`Android Android 16\` 重复前缀、CPU 核心名称与主频文字紧贴溢出问题
-          - 固定签名密钥不变，可直接覆盖安装 \`v2.2.5 ~ v2.2.10\`！
+            --notes "### Windows 端 v2.2.12 (\`LiquidGlassMonitor_Win64_v2.2.12.zip\`)
+          - **新增「启动时显示主界面」开关**（配置项 \`[Behavior] ShowDashboardOnStart\`，**默认开启**）：
+            - 关闭后下次启动程序将**不再弹出主界面，只显示桌面悬浮窗**（随时可通过右键菜单或右下角系统托盘打开主界面）
+          - 完整包含 \`v2.2.9\` 的「点击切换悬浮形态」+ 恶搞模式 + 右键菜单「锁定位置 / 禁止拖出屏幕边缘」
 
-          ### Windows 端 v2.2.9 (\`LiquidGlassMonitor_Win64_v2.2.9.zip\`)
-          - 常规「点击切换悬浮形态」开关 + 恶搞模式「巨无霸时改用方形卡片展示」+ 右键菜单「锁定位置 / 禁止拖出屏幕边缘」" \
+          ### Android 端 v2.2.11 (\`iLykHardwareMonitor_v2.2.11.apk\`)
+          - 修复「电池温度」圆环挤变形 + 保留 4 个底部标签页各自滚动位置 + 固定签名可覆盖安装" \
             --latest

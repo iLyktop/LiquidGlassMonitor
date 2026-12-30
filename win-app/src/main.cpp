@@ -732,8 +732,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_app.DetectDockEdge();
     g_app.ApplyWindowLayout(true);
     g_app.ApplyOverlayVisibility();
-    // Show the sleek Hardware & Settings Dashboard on first launch (closes to tray!)
-    g_app.OpenDashboard();
+    // Show the sleek Hardware & Settings Dashboard on launch if enabled (closes to tray!)
+    if (g_app.cfg.showDashboardOnStart) {
+        g_app.OpenDashboard();
+    }
 
     auto startTime = std::chrono::steady_clock::now();
     auto prevFrame = startTime;

@@ -65,6 +65,7 @@ struct AppConfig {
     bool prankUseCard = false;     // 恶搞：变巨无霸时采用圆角卡片展示（默认关闭）
     bool clickThrough = false;
     bool closeToTray = true;       // 关闭主窗口时隐藏到任务栏托盘
+    bool showDashboardOnStart = true; // 每次启动时显示主界面（默认打开）
     bool autoStart = false;
     int orbMetricIndex = 0;
     int renderFps = 0;             // 0 = 跟随屏幕刷新率 (Vsync 默认), 其他值 = 15..144 FPS 上限
@@ -122,6 +123,7 @@ struct AppConfig {
         writeInt(L"Behavior", L"LockPosition", lockPosition ? 1 : 0);
         writeInt(L"Behavior", L"ClickCycleShape", clickCycleShape ? 1 : 0);
         writeInt(L"Behavior", L"CloseToTray", closeToTray ? 1 : 0);
+        writeInt(L"Behavior", L"ShowDashboardOnStart", showDashboardOnStart ? 1 : 0);
         writeInt(L"Behavior", L"AutoStart", autoStart ? 1 : 0);
         writeInt(L"Behavior", L"OrbMetricIndex", orbMetricIndex);
         writeInt(L"Prank", L"RandomJump", prankRandomJump ? 1 : 0);
@@ -186,6 +188,7 @@ struct AppConfig {
         lockPosition = readInt(L"Behavior", L"LockPosition", 0) != 0;
         clickCycleShape = readInt(L"Behavior", L"ClickCycleShape", 0) != 0;
         closeToTray = readInt(L"Behavior", L"CloseToTray", 1) != 0;
+        showDashboardOnStart = readInt(L"Behavior", L"ShowDashboardOnStart", 1) != 0;
         autoStart = readInt(L"Behavior", L"AutoStart", 0) != 0;
         orbMetricIndex = std::clamp(readInt(L"Behavior", L"OrbMetricIndex", 0), 0, 3);
         prankRandomJump = readInt(L"Prank", L"RandomJump", 0) != 0;

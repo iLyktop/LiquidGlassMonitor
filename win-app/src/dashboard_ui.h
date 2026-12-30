@@ -158,6 +158,7 @@ private:
         ACT_TOGGLE_CLAMP,
         ACT_TOGGLE_LOCK,
         ACT_TOGGLE_CLICK_SHAPE,
+        ACT_TOGGLE_START_DASH,
         ACT_TOGGLE_PRANK_JUMP,
         ACT_TOGGLE_PRANK_MEGA,
         ACT_TOGGLE_PRANK_CARD,
@@ -763,7 +764,7 @@ private:
 
         // 5. Behavior toggles (responsive 2 columns or 1 column on narrow windows)
         bool twoCol = (w >= 540.0f);
-        float behH = twoCol ? 176.0f : 340.0f;
+        float behH = twoCol ? 216.0f : 380.0f;
         DrawCard(x, y, w, behH, D2D1::ColorF(0.105f, 0.125f, 0.19f), D2D1::ColorF(1, 1, 1, 0.09f), 14.0f);
         if (twoCol) {
             float halfW = (w - 48.0f) * 0.5f;
@@ -775,6 +776,7 @@ private:
             DrawToggleRow(x + 32 + halfW, y + 90, halfW, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
             DrawToggleRow(x + 16, y + 130, halfW, L"锁定悬浮窗位置", L"锁定后无法拖动，右键可随时解锁", cfg_->lockPosition, ACT_TOGGLE_LOCK);
             DrawToggleRow(x + 32 + halfW, y + 130, halfW, L"点击切换悬浮形态", L"每左键点击一次循环切换 5 种形态", cfg_->clickCycleShape, ACT_TOGGLE_CLICK_SHAPE);
+            DrawToggleRow(x + 16, y + 170, halfW, L"启动时显示主界面", L"关闭后启动仅显示悬浮窗（托盘可打开）", cfg_->showDashboardOnStart, ACT_TOGGLE_START_DASH);
         } else {
             DrawToggleRow(x + 16, y + 10,  w - 32, L"显示桌面悬浮窗", L"开关实时液态玻璃浮窗", cfg_->showOverlay, ACT_TOGGLE_OVERLAY);
             DrawToggleRow(x + 16, y + 50,  w - 32, L"始终置顶", L"保持悬浮在普通窗口之上", cfg_->alwaysOnTop, ACT_TOGGLE_TOPMOST);
@@ -784,6 +786,7 @@ private:
             DrawToggleRow(x + 16, y + 210, w - 32, L"禁止拖出屏幕边缘", L"只能贴边停靠，防止手滑拖进边缘", cfg_->clampToScreen, ACT_TOGGLE_CLAMP);
             DrawToggleRow(x + 16, y + 250, w - 32, L"锁定悬浮窗位置", L"锁定后无法拖动，右键可随时解锁", cfg_->lockPosition, ACT_TOGGLE_LOCK);
             DrawToggleRow(x + 16, y + 290, w - 32, L"点击切换悬浮形态", L"每左键点击一次循环切换 5 种形态", cfg_->clickCycleShape, ACT_TOGGLE_CLICK_SHAPE);
+            DrawToggleRow(x + 16, y + 330, w - 32, L"启动时显示主界面", L"关闭后启动仅显示悬浮窗（托盘可打开）", cfg_->showDashboardOnStart, ACT_TOGGLE_START_DASH);
         }
         y += behH + 14.0f;
 
@@ -1007,6 +1010,10 @@ private:
             case ACT_TOGGLE_CLICK_SHAPE:
                 cfg_->clickCycleShape = !cfg_->clickCycleShape;
                 ShowToast(cfg_->clickCycleShape ? L"已开启：点击悬浮窗循环切换形态" : L"已关闭点击切换形态");
+                break;
+            case ACT_TOGGLE_START_DASH:
+                cfg_->showDashboardOnStart = !cfg_->showDashboardOnStart;
+                ShowToast(cfg_->showDashboardOnStart ? L"下次启动将显示主界面" : L"下次启动仅显示悬浮窗（托盘可打开主界面）");
                 break;
             case ACT_TOGGLE_PRANK_JUMP:
                 cfg_->prankRandomJump = !cfg_->prankRandomJump;
