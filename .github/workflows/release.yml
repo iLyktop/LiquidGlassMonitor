@@ -32,7 +32,7 @@ jobs:
             -lpdh -liphlpapi -lws2_32 -lshell32 -lcomctl32 -lole32 -ladvapi32 -lgdi32 -luser32
           x86_64-w64-mingw32-strip LiquidGlassMonitor.exe
           mkdir -p ../release_assets
-          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.13.zip LiquidGlassMonitor.exe 使用说明.txt
+          zip -j ../release_assets/LiquidGlassMonitor_Win64_v2.2.14.zip LiquidGlassMonitor.exe 使用说明.txt
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -61,7 +61,7 @@ jobs:
             echo "WARNING: Secret missing, generated temporary keystore."
           fi
           gradle assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.11.apk
+          cp app/build/outputs/apk/release/app-release.apk ../release_assets/iLykHardwareMonitor_v2.2.14.apk
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -71,11 +71,10 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release create "$TAG" release_assets/* \
             --title "LiquidGlass Monitor Suite $TAG (Windows + Android)" \
-            --notes "### Windows 端 v2.2.13 (\`LiquidGlassMonitor_Win64_v2.2.13.zip\`)
-          - **恶搞模式新增「退出时上演谢幕秀」**（配置项 \`[Prank] ExitShow\`，默认关闭）：
-            - 点击退出程序后，悬浮窗会每 **0.5 秒**随机闪现位置并切换一种形态（5 种形态全轮一遍），最后**变身巨无霸居中停留 1 秒**再优雅退出！
-          - 完整包含 \`v2.2.12\` 的「启动时显示主界面」开关及之前所有恶搞/锁定/防越界功能
-
-          ### Android 端 v2.2.11 (\`iLykHardwareMonitor_v2.2.11.apk\`)
-          - 修复「电池温度」圆环挤变形 + 保留 4 个底部标签页各自滚动位置 + 固定签名可覆盖安装" \
+            --notes "### 双端 v2.2.14 极简新图标焕新
+          - **Windows 端 v2.2.14 (\`LiquidGlassMonitor_Win64_v2.2.14.zip\`)**：
+            - 换装全新无字清爽青蓝图标（\`16px ~ 256px\` 多尺寸圆角），小尺寸托盘/任务栏更清晰锐利
+            - 完整包含「启动时显示主界面」开关、「点击切换悬浮形态」、恶搞模式（含退出谢幕秀）与右键锁定/防越界
+          - **Android 端 v2.2.14 (\`iLykHardwareMonitor_v2.2.14.apk\`)**：
+            - 全密度 \`mdpi ~ xxxhdpi\` 同步换装全新圆角与圆形图标，固定签名密钥可直接覆盖安装 \`v2.2.5 ~ v2.2.11\`！" \
             --latest
