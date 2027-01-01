@@ -70,7 +70,7 @@ struct OverviewView: View {
                         )
                         RingGauge(
                             progress: monitor.batteryPct >= 0 ? Double(monitor.batteryPct) / 100.0 : 0.05,
-                            color: monitor.batteryPct in 0...20 ? GlassPalette.rose : GlassPalette.amber,
+                            color: (0...20).contains(monitor.batteryPct) ? GlassPalette.rose : GlassPalette.amber,
                             centerText: monitor.batteryPct >= 0 ? "\(monitor.batteryPct)%" : "--",
                             subText: monitor.batteryStateText
                         )
