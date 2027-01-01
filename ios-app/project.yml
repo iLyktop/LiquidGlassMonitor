@@ -10,8 +10,8 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     TARGETED_DEVICE_FAMILY: "1,2"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "100"
+    MARKETING_VERSION: "1.1.0"
+    CURRENT_PROJECT_VERSION: "110"
     ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     CODE_SIGNING_ALLOWED: "NO"
     CODE_SIGNING_REQUIRED: "NO"
@@ -25,15 +25,25 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: "iLyk硬件"
+        UIBackgroundModes:
+          - audio
+        UILaunchScreen: {}
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSMotionUsageDescription: "用于实时读取加速度计、陀螺仪、磁力计与气压计等硬件传感器数据。"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ilyk.hardwaremonitor
         PRODUCT_NAME: iLykHardwareMonitor
-        INFOPLIST_KEY_CFBundleDisplayName: "iLyk硬件"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait"
-        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_NSMotionUsageDescription: "用于实时读取加速度计、陀螺仪、磁力计与气压计等硬件传感器数据。"
-        INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
         GENERATE_INFOPLIST_FILE: YES

@@ -56,15 +56,15 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/iLykHardwareMonitor.app Payload/
-          zip -r -9 ../iLykHardwareMonitor_v1.0.0_unsigned.ipa Payload
+          zip -r -9 ../iLykHardwareMonitor_v1.1.0_unsigned.ipa Payload
           rm -rf Payload
-          ls -lh ../iLykHardwareMonitor_v1.0.0_unsigned.ipa
+          ls -lh ../iLykHardwareMonitor_v1.1.0_unsigned.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: iLykHardwareMonitor_iOS_unsigned_IPA
-          path: iLykHardwareMonitor_v1.0.0_unsigned.ipa
+          path: iLykHardwareMonitor_v1.1.0_unsigned.ipa
 
       - name: Publish GitHub Release (on ios-v* tag)
         if: startsWith(github.ref, 'refs/tags/ios-v')
@@ -72,10 +72,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" iLykHardwareMonitor_v1.0.0_unsigned.ipa \
-            --title "iLyk Hardware Monitor iOS $TAG (未签名 IPA)" \
-            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.0.0_unsigned.ipa\`)
-          - **原生 SwiftUI + iOS 26 原生 Liquid Glass 液态玻璃底部栏**（iOS 16–25 自动使用 \`.ultraThinMaterial\` 磨砂毛玻璃悬浮胶囊底栏 + 滑动气泡）
-          - **硬件与实时监测**：机型/芯片映射、CPU 实时占用曲线、RAM 细分（Active/Wired/Compressed）、存储、Metal GPU、屏幕刷新率/色域、实时上下行网速波形、电池与热状态、CoreMotion 传感器（加速度/陀螺仪/磁力计/姿态/气压计）
-          - **安装方式**：本包为**未签名 IPA**，请使用 **Sideloadly / AltStore / SideStore / 轻松签 / 全能签 / TrollStore** 等工具配合你的 Apple ID 或个人证书签名安装。
-          - **说明**：未越狱 iOS 沙盒禁止任何 App 在其他应用之上绘制透明全局悬浮窗，因此 iOS 版专注于原生硬件查询与实时监测。"
+          gh release create "$TAG" iLykHardwareMonitor_v1.1.0_unsigned.ipa \
+            --title "iLyk Hardware Monitor iOS $TAG (画中画悬浮窗 · 未签名 IPA)" \
+            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.1.0_unsigned.ipa\`)
+          - **新增免越狱「画中画 (PiP) 悬浮监控小窗」**：
+            - 基于 \`AVSampleBufferDisplayLayer\` + \`AVPictureInPictureController\` 实时绘制硬件帧，可退回桌面或任意 App 上方自由拖动、缩放、贴边隐藏！
+            - 支持切换 **横条胶囊 / 数据卡片（含 CPU 曲线）** 两种样式
+            - 支持自由勾选显示指标：**CPU / RAM / ↓网速 / 电量 / 时间**
+            - 使用 \`.mixWithOthers\` 音频会话，**不打断你的音乐/视频/游戏声音**
+          - **原生 SwiftUI + iOS 26 原生 Liquid Glass 液态玻璃底部栏**（iOS 16–25 自动使用磨砂毛玻璃悬浮胶囊底栏）
+          - **安装方式**：本包为**未签名 IPA**，请使用 **Sideloadly / AltStore / SideStore / 轻松签 / 全能签 / TrollStore** 等工具配合你的 Apple ID 或个人证书签名安装。"

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct OverviewView: View {
     @EnvironmentObject private var monitor: HardwareMonitor
+    @EnvironmentObject private var pip: PiPMonitorController
 
     var body: some View {
         ScrollView {
@@ -45,6 +46,58 @@ struct OverviewView: View {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .stroke(GlassPalette.cyan.opacity(0.45), lineWidth: 1)
                 )
+
+                // Interactive PiP Floating Overlay Card (No Jailbreak!)
+                GlassCard(borderColor: pip.isActive ? GlassPalette.emerald.opacity(0.65) : GlassPalette.cyan.opacity(0.4)) {
+                    HStack(alignment: .center, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(pip.isActive ? GlassPalette.emerald : GlassPalette.cyan)
+                                    .frame(width: 7, height: 7)
+                                Text(pip.isActive ? "画中画悬浮窗运行中" : "画中画悬浮窗（免越狱）")
+                                    .font(.system(size: 14.5, weight: .bold))
+                                    .foregroundStyle(pip.isActive ? GlassPalette.emerald : GlassPalette.textPrimary)
+                            }
+                            Text(pip.statusHint)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(GlassPalette.textSecondary)
+                                .lineLimit(2)
+                        }
+                        Spacer()
+                        Button {
+                            pip.toggle()
+                        } label: {
+                            Text(pip.isActive ? "关闭" : "开启画中画")
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(Color(red: 0.02, green: 0.06, blue: 0.11))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(pip.isActive ? GlassPalette.rose : GlassPalette.cyan, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Style Picker
+                    Picker("样式", selection: $pip.style) {
+                        ForEach(PiPStyle.allCases) { st in
+                            Text(st.rawValue).tag(st)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.top, 2)
+
+                    // Metric chips for PiP
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            PiPChip(title: "CPU", isOn: $pip.showCpu, color: GlassPalette.cyan)
+                            PiPChip(title: "RAM", isOn: $pip.showRam, color: GlassPalette.emerald)
+                            PiPChip(title: "↓网速", isOn: $pip.showNet, color: GlassPalette.violet)
+                            PiPChip(title: "电量", isOn: $pip.showBattery, color: GlassPalette.amber)
+                            PiPChip(title: "时间", isOn: $pip.showClock, color: GlassPalette.textPrimary)
+                        }
+                    }
+                }
 
                 // 4 Live Circular Ring Gauges (always equal-width perfect circles)
                 GlassCard {
@@ -128,30 +181,32 @@ struct OverviewView: View {
                     KeyValueRow(label: "系统热状态", value: monitor.thermalStateText, valueColor: thermalColor)
                     KeyValueRow(label: "低电量模式", value: monitor.lowPowerMode ? "已开启" : "未开启")
                 }
-
-                // Quick Notice about iOS Floating Window
-                GlassCard(borderColor: GlassPalette.amber.opacity(0.4)) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "info.circle.fill")
-                            .foregroundStyle(GlassPalette.amber)
-                            .font(.system(size: 16))
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("为什么 iOS 版没有全局桌面悬浮窗？")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(GlassPalette.textPrimary)
-                            Text("未越狱的 iOS 沙盒禁止任何 App 在其他应用之上绘制透明悬浮窗，因此本版本专注于原生硬件查询与实时监测。")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(GlassPalette.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 98)
         }
         .background(GlassPalette.bgDark.ignoresSafeArea())
+    }
+}
+
+private struct PiPChip: View {
+    let title: String
+    @Binding var isOn: Bool
+    let color: Color
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            Text(title)
+                .font(.system(size: 11.5, weight: isOn ? .bold : .medium))
+                .foregroundStyle(isOn ? color : GlassPalette.textMuted)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(isOn ? color.opacity(0.16) : Color.white.opacity(0.05), in: Capsule())
+                .overlay(Capsule().stroke(isOn ? color.opacity(0.55) : Color.white.opacity(0.12), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
     }
 }

@@ -1,41 +1,51 @@
 import SwiftUI
 
 struct ContentView: View {
+    @EnvironmentObject private var monitor: HardwareMonitor
+    @EnvironmentObject private var pip: PiPMonitorController
     @State private var selectedTab: Int = 0
 
     var body: some View {
-        if #available(iOS 26.0, *) {
-            // iOS 26+ renders authentic Apple native Liquid Glass floating TabView automatically!
-            TabView(selection: $selectedTab) {
-                OverviewView()
-                    .tabItem { Label("概览", systemImage: "gauge.with.dots.needle.33percent") }
-                    .tag(0)
-                HardwareView()
-                    .tabItem { Label("硬件大全", systemImage: "cpu.fill") }
-                    .tag(1)
-                SensorsView()
-                    .tabItem { Label("传感器", systemImage: "gyroscope") }
-                    .tag(2)
-                AboutView()
-                    .tabItem { Label("设置", systemImage: "gearshape.fill") }
-                    .tag(3)
-            }
-            .tint(GlassPalette.cyan)
-        } else {
-            // iOS 16–25: floating .ultraThinMaterial frosted glass capsule bar with sliding bubble
-            ZStack(alignment: .bottom) {
-                GlassPalette.bgDark.ignoresSafeArea()
+        ZStack {
+            if #available(iOS 26.0, *) {
+                // iOS 26+ renders authentic Apple native Liquid Glass floating TabView automatically!
+                TabView(selection: $selectedTab) {
+                    OverviewView()
+                        .tabItem { Label("概览", systemImage: "gauge.with.dots.needle.33percent") }
+                        .tag(0)
+                    HardwareView()
+                        .tabItem { Label("硬件大全", systemImage: "cpu.fill") }
+                        .tag(1)
+                    SensorsView()
+                        .tabItem { Label("传感器", systemImage: "gyroscope") }
+                        .tag(2)
+                    AboutView()
+                        .tabItem { Label("设置", systemImage: "gearshape.fill") }
+                        .tag(3)
+                }
+                .tint(GlassPalette.cyan)
+            } else {
+                // iOS 16–25: floating .ultraThinMaterial frosted glass capsule bar with sliding bubble
+                ZStack(alignment: .bottom) {
+                    GlassPalette.bgDark.ignoresSafeArea()
 
-                // Keep all 4 views alive so every tab preserves its scroll position!
-                OverviewView().opacity(selectedTab == 0 ? 1 : 0).allowsHitTesting(selectedTab == 0)
-                HardwareView().opacity(selectedTab == 1 ? 1 : 0).allowsHitTesting(selectedTab == 1)
-                SensorsView().opacity(selectedTab == 2 ? 1 : 0).allowsHitTesting(selectedTab == 2)
-                AboutView().opacity(selectedTab == 3 ? 1 : 0).allowsHitTesting(selectedTab == 3)
+                    // Keep all 4 views alive so every tab preserves its scroll position!
+                    OverviewView().opacity(selectedTab == 0 ? 1 : 0).allowsHitTesting(selectedTab == 0)
+                    HardwareView().opacity(selectedTab == 1 ? 1 : 0).allowsHitTesting(selectedTab == 1)
+                    SensorsView().opacity(selectedTab == 2 ? 1 : 0).allowsHitTesting(selectedTab == 2)
+                    AboutView().opacity(selectedTab == 3 ? 1 : 0).allowsHitTesting(selectedTab == 3)
 
-                FloatingGlassTabBar(selectedTab: $selectedTab)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                    FloatingGlassTabBar(selectedTab: $selectedTab)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                }
             }
+
+            // Hidden AVSampleBufferDisplayLayer host kept alive in hierarchy for iOS PiP
+            PiPHostViewRepresentable(controller: pip, monitor: monitor)
+                .frame(width: 4, height: 4)
+                .opacity(0.01)
+                .allowsHitTesting(false)
         }
     }
 }
