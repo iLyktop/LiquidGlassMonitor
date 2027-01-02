@@ -35,7 +35,8 @@ struct AboutView: View {
                             Text("iLyk 硬件工具箱 (iOS)")
                                 .font(.system(size: 17, weight: .bold))
                                 .foregroundStyle(GlassPalette.textPrimary)
-                            Text("v1.0.0 · 原生 SwiftUI + Liquid Glass")
+                            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.1.2"
+                            Text("v\(appVer) · 原生 SwiftUI + Liquid Glass")
                                 .font(.system(size: 12))
                                 .foregroundStyle(GlassPalette.cyan)
                             Text("支持 Apple ID / 个人证书自签名侧载")

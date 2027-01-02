@@ -66,7 +66,9 @@ final class PiPMonitorController: NSObject, ObservableObject {
     private weak var hostView: PiPDisplayHostView?
     private weak var monitor: HardwareMonitor?
     private var pipController: AVPictureInPictureController?
-    private var frameTimer: Timer?
+    private var frameTimer: DispatchSourceTimer?
+    private var silentPlayer: AVAudioPlayer?
+    private var interruptionObserver: NSObjectProtocol?
     private var clockFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
@@ -79,6 +81,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
         self.hostView = hostView
 
         configureAudioSession()
+        installInterruptionObserver()
 
         let source = AVPictureInPictureController.ContentSource(
             sampleBufferDisplayLayer: hostView.sampleBufferLayer,
@@ -87,6 +90,8 @@ final class PiPMonitorController: NSObject, ObservableObject {
         let pip = AVPictureInPictureController(contentSource: source)
         pip.delegate = self
         pip.canStartPictureInPictureAutomaticallyFromInline = true
+        // Hide the ±10s skip forward/backward buttons on the PiP overlay
+        pip.requiresLinearPlayback = true
         self.pipController = pip
 
         // Seed an initial frame so AVSampleBufferDisplayLayer has valid dimensions before PiP starts.
@@ -112,6 +117,8 @@ final class PiPMonitorController: NSObject, ObservableObject {
         }
 
         configureAudioSession()
+        startSilentKeepAlive()
+        monitor?.sampleLive()
         pushCurrentFrame()
         startFrameTimer()
 
@@ -127,6 +134,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
     func stop() {
         pipController?.stopPictureInPicture()
         stopFrameTimer()
+        stopSilentKeepAlive()
         isActive = false
         statusHint = "画中画悬浮窗已关闭"
     }
@@ -137,18 +145,99 @@ final class PiPMonitorController: NSObject, ObservableObject {
         try? session.setActive(true)
     }
 
-    private func startFrameTimer() {
-        stopFrameTimer()
-        let interval = max(0.5, monitor?.refreshInterval ?? 1.0)
-        frameTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+    private func installInterruptionObserver() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self,
+                  let info = note.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
             Task { @MainActor in
-                self?.pushCurrentFrame()
+                if type == .ended && self.isActive {
+                    self.configureAudioSession()
+                    self.startSilentKeepAlive()
+                    self.monitor?.sampleLive()
+                    self.pushCurrentFrame()
+                }
             }
         }
     }
 
+    /// Plays an in-memory 1-second silent PCM WAV loop ONLY while PiP is active so iOS
+    /// does not suspend the app after ~30 seconds in background. Uses .mixWithOthers so
+    /// music, videos, and games are never interrupted.
+    private func startSilentKeepAlive() {
+        if let player = silentPlayer, player.isPlaying { return }
+        if silentPlayer == nil {
+            let wavData = Self.makeSilentWavData(sampleRate: 8000, durationSeconds: 2)
+            if let player = try? AVAudioPlayer(data: wavData) {
+                player.numberOfLoops = -1
+                player.volume = 0.0
+                player.prepareToPlay()
+                silentPlayer = player
+            }
+        }
+        silentPlayer?.play()
+    }
+
+    private func stopSilentKeepAlive() {
+        silentPlayer?.stop()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private static func makeSilentWavData(sampleRate: UInt32, durationSeconds: UInt32) -> Data {
+        let numChannels: UInt16 = 1
+        let bitsPerSample: UInt16 = 16
+        let byteRate = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
+        let blockAlign = numChannels * (bitsPerSample / 8)
+        let dataSize = byteRate * durationSeconds
+        let chunkSize = 36 + dataSize
+
+        var data = Data(capacity: Int(44 + dataSize))
+        func appendLE<T: FixedWidthInteger>(_ value: T) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
+        }
+        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
+        appendLE(chunkSize)
+        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
+        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
+        appendLE(UInt32(16))
+        appendLE(UInt16(1)) // PCM
+        appendLE(numChannels)
+        appendLE(sampleRate)
+        appendLE(byteRate)
+        appendLE(blockAlign)
+        appendLE(bitsPerSample)
+        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
+        appendLE(dataSize)
+        data.append(Data(count: Int(dataSize)))
+        return data
+    }
+
+    private func startFrameTimer() {
+        stopFrameTimer()
+        let interval = max(0.5, monitor?.refreshInterval ?? 1.0)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(50))
+        timer.setEventHandler { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                // Drive fresh hardware sampling directly in background too!
+                self.monitor?.sampleLive()
+                self.pushCurrentFrame()
+            }
+        }
+        timer.resume()
+        frameTimer = timer
+    }
+
     private func stopFrameTimer() {
-        frameTimer?.invalidate()
+        frameTimer?.cancel()
         frameTimer = nil
     }
 
@@ -166,6 +255,9 @@ final class PiPMonitorController: NSObject, ObservableObject {
         if layer.status == .failed {
             layer.flush()
         }
+        if !layer.isReadyForMoreMediaData {
+            layer.flush()
+        }
 
         let sz = targetFrameSize()
         guard let pixelBuffer = renderTelemetryBuffer(width: sz.width, height: sz.height, monitor: m) else { return }
@@ -179,7 +271,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
         guard fmtStatus == noErr, let desc = formatDesc else { return }
 
         var timing = CMSampleTimingInfo(
-            duration: CMTime.invalid,
+            duration: CMTime(seconds: max(0.5, m.refreshInterval), preferredTimescale: 600),
             presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
             decodeTimeStamp: CMTime.invalid
         )
@@ -444,7 +536,9 @@ extension PiPMonitorController: AVPictureInPictureControllerDelegate {
     nonisolated func pictureInPictureControllerDidStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
         Task { @MainActor in
             self.isActive = true
-            self.statusHint = "画中画运行中 · 可退回桌面任意拖动/捏合缩放"
+            self.statusHint = "画中画运行中 · 后台持续刷新，可任意拖动/缩放"
+            self.configureAudioSession()
+            self.startSilentKeepAlive()
             self.startFrameTimer()
         }
     }
@@ -453,6 +547,7 @@ extension PiPMonitorController: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.isActive = false
             self.stopFrameTimer()
+            self.stopSilentKeepAlive()
             self.statusHint = "画中画悬浮窗已关闭"
         }
     }
@@ -461,6 +556,7 @@ extension PiPMonitorController: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.isActive = false
             self.stopFrameTimer()
+            self.stopSilentKeepAlive()
             self.statusHint = "启动失败：\(error.localizedDescription)"
         }
     }
@@ -470,6 +566,9 @@ extension PiPMonitorController: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
         Task { @MainActor in
             if playing {
+                self.configureAudioSession()
+                self.startSilentKeepAlive()
+                self.monitor?.sampleLive()
                 self.pushCurrentFrame()
                 self.startFrameTimer()
             } else {

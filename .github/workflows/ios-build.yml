@@ -64,19 +64,19 @@ jobs:
           codesign --force --deep --sign - --timestamp=none Payload/iLykHardwareMonitor.app
           codesign --verify --deep --strict --verbose=2 Payload/iLykHardwareMonitor.app
           # Package with standard Deflate (-X strips Unix extra fields for max compatibility)
-          rm -f ../iLykHardwareMonitor_v1.1.1.ipa
-          zip -qry -X ../iLykHardwareMonitor_v1.1.1.ipa Payload
+          rm -f ../iLykHardwareMonitor_v1.1.2.ipa
+          zip -qry -X ../iLykHardwareMonitor_v1.1.2.ipa Payload
           rm -rf Payload
           # Verify archive integrity and shallow Payload/*.app/Info.plist structure
-          unzip -t ../iLykHardwareMonitor_v1.1.1.ipa
-          unzip -l ../iLykHardwareMonitor_v1.1.1.ipa
-          ls -lh ../iLykHardwareMonitor_v1.1.1.ipa
+          unzip -t ../iLykHardwareMonitor_v1.1.2.ipa
+          unzip -l ../iLykHardwareMonitor_v1.1.2.ipa
+          ls -lh ../iLykHardwareMonitor_v1.1.2.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
           name: iLykHardwareMonitor_iOS_IPA
-          path: iLykHardwareMonitor_v1.1.1.ipa
+          path: iLykHardwareMonitor_v1.1.2.ipa
 
       - name: Publish GitHub Release (on ios-v* tag)
         if: startsWith(github.ref, 'refs/tags/ios-v')
@@ -84,11 +84,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" iLykHardwareMonitor_v1.1.1.ipa \
-            --title "iLyk Hardware Monitor iOS $TAG (画中画悬浮窗 · 通用兼容 IPA)" \
-            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.1.1.ipa\`)
-          - **修复部分签名工具无法导入 IPA 的问题**：
-            - 为 \`.app\` 补齐标准 **Ad-Hoc 签名**（\`LC_CODE_SIGNATURE\` + \`_CodeSignature/CodeResources\`），完整兼容 **轻松签 / 全能签 / 魔改签 / Feather / Sideloadly / AltStore / SideStore / TrollStore**
-            - 改用标准 \`zip -qry -X\` 打包（去除 macOS 扩展头与最大压缩标志），提高所有第三方解压器兼容性
-          - **免越狱「画中画 (PiP) 悬浮监控小窗」**：横条胶囊 / 数据卡片（含 CPU 曲线），自由勾选 CPU / RAM / ↓网速 / 电量 / 时间，不打断音乐
-          - **iOS 26 原生 Liquid Glass 液态玻璃底部栏**（iOS 16–25 自动使用磨砂毛玻璃悬浮胶囊底栏）"
+          gh release create "$TAG" iLykHardwareMonitor_v1.1.2.ipa \
+            --title "iLyk Hardware Monitor iOS $TAG (画中画后台持续刷新 · 隐藏快进按钮)" \
+            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.1.2.ipa\`)
+          - **彻底修复画中画退后台 ~30 秒后画面卡住不动的问题**：
+            - 画中画开启期间启用内存级 0 音量静音保活流（\`.mixWithOthers\`，**不打断音乐/视频/游戏**），关闭画中画即刻释放，不偷跑耗电
+            - 新增音频中断自动恢复监听，并由 \`DispatchSourceTimer\` 直接同步驱动硬件采样与推帧
+          - **清爽画中画控制栏**：启用 \`AVPictureInPictureController.requiresLinearPlayback = true\`，**隐藏 ±10s 快进/快退按钮**，点开浮窗不再遮挡数据
+          - 延续标准 Ad-Hoc 签名 + \`zip -qry -X\` 干净打包，完美兼容所有自签工具与巨魔"
