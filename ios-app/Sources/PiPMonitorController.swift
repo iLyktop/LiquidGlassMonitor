@@ -29,6 +29,21 @@ final class PiPDisplayHostView: UIView {
         backgroundColor = .clear
         isUserInteractionEnabled = false
         sampleBufferLayer.videoGravity = .resizeAspect
+        configureRunningTimebase()
+    }
+
+    func configureRunningTimebase() {
+        var tb: CMTimebase?
+        let status = CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &tb
+        )
+        if status == noErr, let timebase = tb {
+            CMTimebaseSetTime(timebase, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(timebase, rate: 1.0)
+            sampleBufferLayer.controlTimebase = timebase
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -69,6 +84,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
     private var frameTimer: DispatchSourceTimer?
     private var silentPlayer: AVAudioPlayer?
     private var interruptionObserver: NSObjectProtocol?
+    private var backgroundObserver: NSObjectProtocol?
     private var clockFormatter: DateFormatter = {
         let df = DateFormatter()
         df.dateFormat = "HH:mm:ss"
@@ -81,7 +97,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
         self.hostView = hostView
 
         configureAudioSession()
-        installInterruptionObserver()
+        installObservers()
 
         let source = AVPictureInPictureController.ContentSource(
             sampleBufferDisplayLayer: hostView.sampleBufferLayer,
@@ -90,8 +106,11 @@ final class PiPMonitorController: NSObject, ObservableObject {
         let pip = AVPictureInPictureController(contentSource: source)
         pip.delegate = self
         pip.canStartPictureInPictureAutomaticallyFromInline = true
-        // Hide the ±10s skip forward/backward buttons on the PiP overlay
         pip.requiresLinearPlayback = true
+        // Hide ±10s skip, play/pause, and scrubber while keeping top-left close & top-right restore buttons
+        if pip.responds(to: NSSelectorFromString("setControlsStyle:")) {
+            pip.setValue(1, forKey: "controlsStyle")
+        }
         self.pipController = pip
 
         // Seed an initial frame so AVSampleBufferDisplayLayer has valid dimensions before PiP starts.
@@ -116,6 +135,7 @@ final class PiPMonitorController: NSObject, ObservableObject {
             return
         }
 
+        hostView?.configureRunningTimebase()
         configureAudioSession()
         startSilentKeepAlive()
         monitor?.sampleLive()
@@ -125,7 +145,12 @@ final class PiPMonitorController: NSObject, ObservableObject {
         if !pip.isPictureInPictureActive {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
                 guard let self, let pip = self.pipController else { return }
+                pip.requiresLinearPlayback = true
+                if pip.responds(to: NSSelectorFromString("setControlsStyle:")) {
+                    pip.setValue(1, forKey: "controlsStyle")
+                }
                 pip.startPictureInPicture()
+                pip.invalidatePlaybackState()
                 self.statusHint = "画中画已请求启动（可退回桌面自由拖动/缩放）"
             }
         }
@@ -141,23 +166,39 @@ final class PiPMonitorController: NSObject, ObservableObject {
 
     private func configureAudioSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
     }
 
-    private func installInterruptionObserver() {
-        guard interruptionObserver == nil else { return }
-        interruptionObserver = NotificationCenter.default.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let self,
-                  let info = note.userInfo,
-                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
-            Task { @MainActor in
-                if type == .ended && self.isActive {
+    private func installObservers() {
+        if interruptionObserver == nil {
+            interruptionObserver = NotificationCenter.default.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self,
+                      let info = note.userInfo,
+                      let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+                Task { @MainActor in
+                    if type == .ended && self.isActive {
+                        self.configureAudioSession()
+                        self.startSilentKeepAlive()
+                        self.monitor?.sampleLive()
+                        self.pushCurrentFrame()
+                    }
+                }
+            }
+        }
+        if backgroundObserver == nil {
+            backgroundObserver = NotificationCenter.default.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.isActive else { return }
                     self.configureAudioSession()
                     self.startSilentKeepAlive()
                     self.monitor?.sampleLive()
@@ -167,16 +208,17 @@ final class PiPMonitorController: NSObject, ObservableObject {
         }
     }
 
-    /// Plays an in-memory 1-second silent PCM WAV loop ONLY while PiP is active so iOS
-    /// does not suspend the app after ~30 seconds in background. Uses .mixWithOthers so
-    /// music, videos, and games are never interrupted.
+    /// Plays an in-memory ultra-quiet (-90 dBFS, ±1 LSB, completely inaudible) PCM loop
+    /// at non-zero volume (0.01) ONLY while PiP is active. Non-zero volume + non-zero LSB
+    /// prevents iOS mediaserverd from treating the session as idle and suspending the app
+    /// after ~30 seconds. Uses .mixWithOthers so music, videos, and games are unaffected.
     private func startSilentKeepAlive() {
         if let player = silentPlayer, player.isPlaying { return }
         if silentPlayer == nil {
-            let wavData = Self.makeSilentWavData(sampleRate: 8000, durationSeconds: 2)
+            let wavData = Self.makeInaudibleWavData(sampleRate: 44100, durationSeconds: 1)
             if let player = try? AVAudioPlayer(data: wavData) {
                 player.numberOfLoops = -1
-                player.volume = 0.0
+                player.volume = 0.01
                 player.prepareToPlay()
                 silentPlayer = player
             }
@@ -189,12 +231,13 @@ final class PiPMonitorController: NSObject, ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private static func makeSilentWavData(sampleRate: UInt32, durationSeconds: UInt32) -> Data {
+    private static func makeInaudibleWavData(sampleRate: UInt32, durationSeconds: UInt32) -> Data {
         let numChannels: UInt16 = 1
         let bitsPerSample: UInt16 = 16
         let byteRate = sampleRate * UInt32(numChannels) * UInt32(bitsPerSample / 8)
         let blockAlign = numChannels * (bitsPerSample / 8)
-        let dataSize = byteRate * durationSeconds
+        let sampleCount = Int(sampleRate * durationSeconds)
+        let dataSize = UInt32(sampleCount * 2)
         let chunkSize = 36 + dataSize
 
         var data = Data(capacity: Int(44 + dataSize))
@@ -215,7 +258,16 @@ final class PiPMonitorController: NSObject, ObservableObject {
         appendLE(bitsPerSample)
         data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
         appendLE(dataSize)
-        data.append(Data(count: Int(dataSize)))
+
+        // Fill with ±1 LSB (~ -90 dBFS) alternating dither so mediaserverd sees a live non-zero stream
+        var pcm = Data(count: Int(dataSize))
+        pcm.withUnsafeMutableBytes { rawBuf in
+            let samples = rawBuf.bindMemory(to: Int16.self)
+            for i in 0..<sampleCount {
+                samples[i] = (i & 1) == 0 ? 1 : -1
+            }
+        }
+        data.append(pcm)
         return data
     }
 
@@ -227,7 +279,13 @@ final class PiPMonitorController: NSObject, ObservableObject {
         timer.setEventHandler { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
-                // Drive fresh hardware sampling directly in background too!
+                if self.isActive {
+                    // Re-verify keep-alive player is running in background
+                    if self.silentPlayer?.isPlaying != true {
+                        self.configureAudioSession()
+                        self.startSilentKeepAlive()
+                    }
+                }
                 self.monitor?.sampleLive()
                 self.pushCurrentFrame()
             }
@@ -252,11 +310,18 @@ final class PiPMonitorController: NSObject, ObservableObject {
 
     func pushCurrentFrame() {
         guard let layer = hostView?.sampleBufferLayer, let m = monitor else { return }
+
+        // Always flush stale queued frames before pushing the fresh telemetry frame
+        // so the display queue never backs up or stalls on iOS 17-26.
         if layer.status == .failed {
             layer.flush()
-        }
-        if !layer.isReadyForMoreMediaData {
+            hostView?.configureRunningTimebase()
+        } else {
             layer.flush()
+        }
+        if let tb = layer.controlTimebase {
+            CMTimebaseSetTime(tb, time: CMClockGetTime(CMClockGetHostTimeClock()))
+            CMTimebaseSetRate(tb, rate: 1.0)
         }
 
         let sz = targetFrameSize()
@@ -270,9 +335,10 @@ final class PiPMonitorController: NSObject, ObservableObject {
         )
         guard fmtStatus == noErr, let desc = formatDesc else { return }
 
+        let nowPts = layer.controlTimebase.map { CMTimebaseGetTime($0) } ?? CMClockGetTime(CMClockGetHostTimeClock())
         var timing = CMSampleTimingInfo(
             duration: CMTime(seconds: max(0.5, m.refreshInterval), preferredTimescale: 600),
-            presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+            presentationTimeStamp: nowPts,
             decodeTimeStamp: CMTime.invalid
         )
 
@@ -537,6 +603,11 @@ extension PiPMonitorController: AVPictureInPictureControllerDelegate {
         Task { @MainActor in
             self.isActive = true
             self.statusHint = "画中画运行中 · 后台持续刷新，可任意拖动/缩放"
+            pictureInPictureController.requiresLinearPlayback = true
+            if pictureInPictureController.responds(to: NSSelectorFromString("setControlsStyle:")) {
+                pictureInPictureController.setValue(1, forKey: "controlsStyle")
+            }
+            pictureInPictureController.invalidatePlaybackState()
             self.configureAudioSession()
             self.startSilentKeepAlive()
             self.startFrameTimer()
@@ -565,14 +636,16 @@ extension PiPMonitorController: AVPictureInPictureControllerDelegate {
 extension PiPMonitorController: AVPictureInPictureSampleBufferPlaybackDelegate {
     nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
         Task { @MainActor in
-            if playing {
+            // Hardware monitor PiP is always live; never allow iOS to pause the refresh timer while PiP is active.
+            if self.isActive || playing {
                 self.configureAudioSession()
                 self.startSilentKeepAlive()
                 self.monitor?.sampleLive()
                 self.pushCurrentFrame()
-                self.startFrameTimer()
-            } else {
-                self.stopFrameTimer()
+                if self.frameTimer == nil {
+                    self.startFrameTimer()
+                }
+                pictureInPictureController.invalidatePlaybackState()
             }
         }
     }
