@@ -51,20 +51,32 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             clean build
 
-      - name: Package Unsigned IPA
+      - name: Ad-Hoc Sign & Package Standard IPA
         working-directory: ios-app
         run: |
+          rm -rf Payload
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/iLykHardwareMonitor.app Payload/
-          zip -r -9 ../iLykHardwareMonitor_v1.1.0_unsigned.ipa Payload
+          # Remove any stray macOS metadata
+          find Payload -name ".DS_Store" -delete
+          # Ad-hoc sign so Mach-O has LC_CODE_SIGNATURE and _CodeSignature/CodeResources
+          # (required by zsign / 轻松签 / 全能签 / TrollStore / Feather)
+          codesign --force --deep --sign - --timestamp=none Payload/iLykHardwareMonitor.app
+          codesign --verify --deep --strict --verbose=2 Payload/iLykHardwareMonitor.app
+          # Package with standard Deflate (-X strips Unix extra fields for max compatibility)
+          rm -f ../iLykHardwareMonitor_v1.1.1.ipa
+          zip -qry -X ../iLykHardwareMonitor_v1.1.1.ipa Payload
           rm -rf Payload
-          ls -lh ../iLykHardwareMonitor_v1.1.0_unsigned.ipa
+          # Verify archive integrity and shallow Payload/*.app/Info.plist structure
+          unzip -t ../iLykHardwareMonitor_v1.1.1.ipa
+          unzip -l ../iLykHardwareMonitor_v1.1.1.ipa
+          ls -lh ../iLykHardwareMonitor_v1.1.1.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iLykHardwareMonitor_iOS_unsigned_IPA
-          path: iLykHardwareMonitor_v1.1.0_unsigned.ipa
+          name: iLykHardwareMonitor_iOS_IPA
+          path: iLykHardwareMonitor_v1.1.1.ipa
 
       - name: Publish GitHub Release (on ios-v* tag)
         if: startsWith(github.ref, 'refs/tags/ios-v')
@@ -72,13 +84,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" iLykHardwareMonitor_v1.1.0_unsigned.ipa \
-            --title "iLyk Hardware Monitor iOS $TAG (画中画悬浮窗 · 未签名 IPA)" \
-            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.1.0_unsigned.ipa\`)
-          - **新增免越狱「画中画 (PiP) 悬浮监控小窗」**：
-            - 基于 \`AVSampleBufferDisplayLayer\` + \`AVPictureInPictureController\` 实时绘制硬件帧，可退回桌面或任意 App 上方自由拖动、缩放、贴边隐藏！
-            - 支持切换 **横条胶囊 / 数据卡片（含 CPU 曲线）** 两种样式
-            - 支持自由勾选显示指标：**CPU / RAM / ↓网速 / 电量 / 时间**
-            - 使用 \`.mixWithOthers\` 音频会话，**不打断你的音乐/视频/游戏声音**
-          - **原生 SwiftUI + iOS 26 原生 Liquid Glass 液态玻璃底部栏**（iOS 16–25 自动使用磨砂毛玻璃悬浮胶囊底栏）
-          - **安装方式**：本包为**未签名 IPA**，请使用 **Sideloadly / AltStore / SideStore / 轻松签 / 全能签 / TrollStore** 等工具配合你的 Apple ID 或个人证书签名安装。"
+          gh release create "$TAG" iLykHardwareMonitor_v1.1.1.ipa \
+            --title "iLyk Hardware Monitor iOS $TAG (画中画悬浮窗 · 通用兼容 IPA)" \
+            --notes "### iOS 端 $TAG (\`iLykHardwareMonitor_v1.1.1.ipa\`)
+          - **修复部分签名工具无法导入 IPA 的问题**：
+            - 为 \`.app\` 补齐标准 **Ad-Hoc 签名**（\`LC_CODE_SIGNATURE\` + \`_CodeSignature/CodeResources\`），完整兼容 **轻松签 / 全能签 / 魔改签 / Feather / Sideloadly / AltStore / SideStore / TrollStore**
+            - 改用标准 \`zip -qry -X\` 打包（去除 macOS 扩展头与最大压缩标志），提高所有第三方解压器兼容性
+          - **免越狱「画中画 (PiP) 悬浮监控小窗」**：横条胶囊 / 数据卡片（含 CPU 曲线），自由勾选 CPU / RAM / ↓网速 / 电量 / 时间，不打断音乐
+          - **iOS 26 原生 Liquid Glass 液态玻璃底部栏**（iOS 16–25 自动使用磨砂毛玻璃悬浮胶囊底栏）"
